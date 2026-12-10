@@ -45,13 +45,15 @@ if TYPE_CHECKING:
 class ComputerUseSupportMixin:
     """Support helpers shared across provider implementations."""
 
-    _GOOGLE_3X_DESKTOP_EXCLUDED_PREDEFINED_FUNCTIONS: tuple[str, ...] = (
+    _GOOGLE_NATIVE_DESKTOP_EXCLUDED_PREDEFINED_FUNCTIONS: tuple[str, ...] = (
         "mouse_down",
         "mouse_up",
         "key_down",
         "key_up",
     )
-    _GOOGLE_3X_MOBILE_EXCLUDED_PREDEFINED_FUNCTIONS: tuple[str, ...] = ("list_apps",)
+    _GOOGLE_NATIVE_MOBILE_EXCLUDED_PREDEFINED_FUNCTIONS: tuple[str, ...] = (
+        "list_apps",
+    )
     _GOOGLE_MOBILE_EXCLUDED_PREDEFINED_FUNCTIONS: tuple[str, ...] = (
         "open_web_browser",
         "search",
@@ -1200,7 +1202,7 @@ class ComputerUseSupportMixin:
         from google.genai import types  # type: ignore
 
         spec = runtime_environment_spec(normalize_runtime_environment_name(env_mode))
-        if ComputerUseSupportMixin._is_google_3x_model(model):
+        if ComputerUseSupportMixin._supports_google_native_environments(model):
             if spec.is_mobile:
                 environment_name = "ENVIRONMENT_MOBILE"
             elif spec.is_browser:
@@ -1220,7 +1222,7 @@ class ComputerUseSupportMixin:
         env_mode: str, model: str | None = None
     ) -> str | None:
         spec = runtime_environment_spec(normalize_runtime_environment_name(env_mode))
-        if ComputerUseSupportMixin._is_google_3x_model(model):
+        if ComputerUseSupportMixin._supports_google_native_environments(model):
             if spec.is_mobile:
                 return "mobile"
             if spec.is_browser:
@@ -1229,13 +1231,11 @@ class ComputerUseSupportMixin:
         return "browser" if (spec.is_browser or spec.is_mobile) else None
 
     @staticmethod
-    def _is_google_3x_model(model: str | None) -> bool:
-        """Return whether *model* uses the Gemini 3.x Computer Use schema."""
+    def _supports_google_native_environments(model: str | None) -> bool:
+        """Return whether *model* uses the native desktop and mobile Computer Use tools."""
         model_name = str(model or "").strip().lower().rstrip("/").rsplit("/", 1)[-1]
-        return (
-            model_name == "gemini-3"
-            or model_name.startswith("gemini-3-")
-            or model_name.startswith("gemini-3.")
+        return model_name in {"gemini-3", "gemini-4"} or model_name.startswith(
+            ("gemini-3-", "gemini-3.", "gemini-4-", "gemini-4.")
         )
 
     @staticmethod

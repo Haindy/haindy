@@ -11,9 +11,9 @@ from haindy.auth.credentials import get_api_key
 from haindy.config.settings import (
     DEFAULT_CU_PROVIDER_MODELS,
     DEFAULT_NON_CU_PROVIDER_MODELS,
+    DEFAULT_OPENAI_MODEL,
     LEGACY_OPENAI_COMPUTER_USE_MODEL,
-    SUPPORTED_OPENAI_COMPUTER_USE_MODEL,
-    SUPPORTED_OPENAI_MODEL,
+    SUPPORTED_OPENAI_MODELS,
 )
 from haindy.config.settings_file import load_settings_file, write_settings_file
 
@@ -76,27 +76,26 @@ def _validate_model_name(
         )
         return None
 
-    if provider in {"openai", "openai-codex"} and not computer_use:
-        if normalized_model != SUPPORTED_OPENAI_MODEL:
-            _CONSOLE.print(
-                f"[red]Unsupported OpenAI model {normalized_model!r}. "
-                f"Supported model is {SUPPORTED_OPENAI_MODEL!r}.[/red]"
-            )
-            return None
+    if (
+        computer_use
+        and normalized_model == LEGACY_OPENAI_COMPUTER_USE_MODEL
+        and provider == "openai"
+    ):
+        _CONSOLE.print(
+            "[red]OpenAI computer-use model 'computer-use-preview' is no longer supported. "
+            f"Use {DEFAULT_OPENAI_MODEL!r}.[/red]"
+        )
+        return None
 
-    if provider == "openai" and computer_use:
-        if normalized_model == LEGACY_OPENAI_COMPUTER_USE_MODEL:
-            _CONSOLE.print(
-                "[red]OpenAI computer-use model 'computer-use-preview' is no longer supported. "
-                f"Use {SUPPORTED_OPENAI_COMPUTER_USE_MODEL!r}.[/red]"
-            )
-            return None
-        if normalized_model != SUPPORTED_OPENAI_COMPUTER_USE_MODEL:
-            _CONSOLE.print(
-                f"[red]Unsupported OpenAI computer-use model {normalized_model!r}. "
-                f"Supported model is {SUPPORTED_OPENAI_COMPUTER_USE_MODEL!r}.[/red]"
-            )
-            return None
+    if (
+        provider in {"openai", "openai-codex"}
+        and normalized_model not in SUPPORTED_OPENAI_MODELS
+    ):
+        _CONSOLE.print(
+            f"[red]Unsupported OpenAI model {normalized_model!r}. "
+            f"Choose from {', '.join(SUPPORTED_OPENAI_MODELS)}.[/red]"
+        )
+        return None
 
     return normalized_model
 

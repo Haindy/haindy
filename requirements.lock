@@ -2,7 +2,7 @@
 # Refresh with: uv pip compile pyproject.toml --extra dev --universal --python-version 3.11 --upgrade --no-annotate --no-header --output-file requirements.lock
 aiofiles==25.1.0 ; sys_platform == 'darwin'
 annotated-types==0.8.0
-anthropic==0.123.0
+anthropic==2.19.0
 anyio==4.14.2
 ast-serialize==0.8.0
 backports-tarfile==1.2.0 ; python_full_version < '3.12'
@@ -20,7 +20,7 @@ evdev==1.9.3 ; sys_platform == 'linux' or (sys_platform == 'darwin' and 'linux' 
 fb-idb==1.6.2 ; sys_platform == 'darwin'
 filelock==3.32.3
 google-auth==2.56.3
-google-genai==2.18.1
+google-genai==3.9.0
 grpclib==0.4.9 ; sys_platform == 'darwin'
 h11==0.16.0
 h2==4.4.1 ; sys_platform == 'darwin'
@@ -54,7 +54,8 @@ mypy-extensions==1.1.0
 nodeenv==1.10.0
 numpy==2.4.6 ; python_full_version < '3.12'
 numpy==2.5.2 ; python_full_version >= '3.12'
-openai==3.3.0
+openai==3.66.0
+opentelemetry-api==1.46.1
 packaging==26.3
 pathspec==1.1.1
 pillow==12.3.0

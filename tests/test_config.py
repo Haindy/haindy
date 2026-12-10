@@ -64,7 +64,7 @@ class TestSettings:
     def test_action_agent_model_overrides_are_ignored(self):
         settings = load_settings(
             {
-                "HAINDY_ACTION_AGENT_MODEL": "gpt-6-sol",
+                "HAINDY_ACTION_AGENT_MODEL": "gpt-6.2-sol",
                 "HAINDY_ACTION_AGENT_REASONING_LEVEL": "high",
                 "HAINDY_ACTION_AGENT_MODALITIES": "text,vision",
             }
@@ -81,15 +81,67 @@ class TestSettings:
 
     def test_default_openai_model(self):
         settings = Settings()
-        assert settings.openai_model == "gpt-6-sol"
+        assert settings.openai_model == "gpt-6.2-sol"
 
     def test_default_openai_codex_model(self):
         settings = Settings()
-        assert settings.openai_codex_model == "gpt-6-sol"
+        assert settings.openai_codex_model == "gpt-6.2-sol"
 
     def test_default_openai_computer_use_model(self):
         settings = load_settings({})
-        assert settings.computer_use_model == "gpt-6-sol"
+        assert settings.computer_use_model == "gpt-6.2-sol"
+
+    def test_file_upgrade_and_per_agent_overrides(self, tmp_path, monkeypatch):
+        import haindy.config.settings_file as settings_file
+
+        path = tmp_path / "settings.json"
+        path.write_text(
+            json.dumps(
+                {
+                    "openai": {"model": "gpt-6-sol", "computer_use_model": "gpt-6-sol"},
+                    "openai-codex": {"model": "gpt-6-sol"},
+                    "google": {
+                        "model": "gemini-3.8-flash",
+                        "computer_use_model": "gemini-3.8-flash",
+                    },
+                    "anthropic": {
+                        "model": "claude-opus-5-5",
+                        "computer_use_model": "claude-opus-5-5",
+                    },
+                    "agent_models": {
+                        "test_planner": {"model": "gpt-6-sol", "reasoning_level": "low"}
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+        load_file = settings_file.load_settings_file
+        monkeypatch.setattr(
+            settings_file, "load_settings_file", lambda _: load_file(path)
+        )
+        upgraded = load_settings({})
+        assert (
+            upgraded.openai_model,
+            upgraded.openai_codex_model,
+            upgraded.computer_use_model,
+        ) == ("gpt-6.2-sol",) * 3
+        assert (upgraded.google_model, upgraded.google_cu_model) == (
+            "gemini-4-hydrogen",
+        ) * 2
+        assert (upgraded.anthropic_model, upgraded.anthropic_cu_model) == (
+            "claude-sonnet-5-5",
+        ) * 2
+        assert upgraded.get_agent_model_config("test_planner").model == "gpt-6.2-sol"
+        pinned = load_settings(
+            {
+                "HAINDY_TEST_PLANNER_MODEL": "gpt-6.2-astra",
+                "HAINDY_ANTHROPIC_MODEL": "claude-opus-5-5",
+            }
+        )
+        assert pinned.anthropic_model == "claude-opus-5-5"
+        assert pinned.anthropic_cu_model == "claude-sonnet-5-5"
+        assert pinned.get_agent_model_config("test_planner").model == "gpt-6.2-astra"
+        assert pinned.get_agent_model_config("test_planner").reasoning_level == "low"
 
     def test_previous_default_models_migrate_to_current_defaults(self):
         settings = load_settings(
@@ -104,13 +156,13 @@ class TestSettings:
             }
         )
 
-        assert settings.openai_model == "gpt-6-sol"
-        assert settings.openai_codex_model == "gpt-6-sol"
-        assert settings.computer_use_model == "gpt-6-sol"
-        assert settings.anthropic_model == "claude-opus-5-5"
-        assert settings.anthropic_cu_model == "claude-opus-5-5"
-        assert settings.google_model == "gemini-3.8-flash"
-        assert settings.google_cu_model == "gemini-3.8-flash"
+        assert settings.openai_model == "gpt-6.2-sol"
+        assert settings.openai_codex_model == "gpt-6.2-sol"
+        assert settings.computer_use_model == "gpt-6.2-sol"
+        assert settings.anthropic_model == "claude-sonnet-5-5"
+        assert settings.anthropic_cu_model == "claude-sonnet-5-5"
+        assert settings.google_model == "gemini-4-hydrogen"
+        assert settings.google_cu_model == "gemini-4-hydrogen"
 
     @pytest.mark.parametrize(
         "previous_model",
@@ -126,8 +178,8 @@ class TestSettings:
             }
         )
 
-        assert settings.anthropic_model == "claude-opus-5-5"
-        assert settings.anthropic_cu_model == "claude-opus-5-5"
+        assert settings.anthropic_model == "claude-sonnet-5-5"
+        assert settings.anthropic_cu_model == "claude-sonnet-5-5"
 
     @pytest.mark.parametrize("previous_model", ["gpt-5.4", "gpt-5.5"])
     def test_older_openai_default_model_migrates_to_current_default(
@@ -141,9 +193,9 @@ class TestSettings:
             }
         )
 
-        assert settings.openai_model == "gpt-6-sol"
-        assert settings.openai_codex_model == "gpt-6-sol"
-        assert settings.computer_use_model == "gpt-6-sol"
+        assert settings.openai_model == "gpt-6.2-sol"
+        assert settings.openai_codex_model == "gpt-6.2-sol"
+        assert settings.computer_use_model == "gpt-6.2-sol"
 
     def test_older_google_default_model_migrates_to_current_default(self):
         settings = load_settings(
@@ -153,8 +205,8 @@ class TestSettings:
             }
         )
 
-        assert settings.google_model == "gemini-3.8-flash"
-        assert settings.google_cu_model == "gemini-3.8-flash"
+        assert settings.google_model == "gemini-4-hydrogen"
+        assert settings.google_cu_model == "gemini-4-hydrogen"
 
     def test_default_openai_base_urls_are_empty(self):
         settings = Settings()
@@ -213,7 +265,7 @@ class TestSettings:
 
     def test_default_anthropic_computer_use_model(self):
         settings = load_settings({})
-        assert settings.anthropic_cu_model == "claude-opus-5-5"
+        assert settings.anthropic_cu_model == "claude-sonnet-5-5"
 
     def test_default_anthropic_computer_use_max_tokens(self):
         settings = load_settings({})
@@ -410,12 +462,12 @@ class TestSettings:
     ):
         monkeypatch.chdir(tmp_path)
         (tmp_path / ".env").write_text(
-            "HAINDY_CU_PROVIDER=anthropic\nHAINDY_OPENAI_MODEL=gpt-6-sol\n",
+            "HAINDY_CU_PROVIDER=anthropic\nHAINDY_OPENAI_MODEL=gpt-6.2-sol\n",
             encoding="utf-8",
         )
         settings = load_settings()
         assert settings.cu_provider == "anthropic"
-        assert settings.openai_model == "gpt-6-sol"
+        assert settings.openai_model == "gpt-6.2-sol"
 
     def test_openai_model_rejects_legacy_non_cu_value(self):
         with pytest.raises(ValueError, match="Unsupported OpenAI model 'gpt-5.2'"):
@@ -430,16 +482,16 @@ class TestSettings:
         ["none", "low", "medium", "high", "xhigh", "max"],
     )
     def test_reasoning_level_accepts_supported_values(self, level):
-        config = AgentModelConfig(model="gpt-6-sol", reasoning_level=level)
+        config = AgentModelConfig(model="gpt-6.2-sol", reasoning_level=level)
         assert config.reasoning_level == level
 
     def test_minimal_reasoning_level_migrates_to_low(self):
-        config = AgentModelConfig(model="gpt-6-sol", reasoning_level="minimal")
+        config = AgentModelConfig(model="gpt-6.2-sol", reasoning_level="minimal")
         assert config.reasoning_level == "low"
 
     def test_reasoning_level_rejects_unsupported_value(self):
         with pytest.raises(ValueError):
-            AgentModelConfig(model="gpt-6-sol", reasoning_level="ultra")
+            AgentModelConfig(model="gpt-6.2-sol", reasoning_level="ultra")
 
     def test_settings_has_agent_provider_defaulting_to_openai(self):
         settings = Settings()
@@ -451,11 +503,11 @@ class TestSettings:
 
     def test_settings_has_anthropic_model_default(self):
         settings = Settings()
-        assert settings.anthropic_model == "claude-opus-5-5"
+        assert settings.anthropic_model == "claude-sonnet-5-5"
 
     def test_settings_has_google_model_default(self):
         settings = Settings()
-        assert settings.google_model == "gemini-3.8-flash"
+        assert settings.google_model == "gemini-4-hydrogen"
 
     def test_settings_env_vars_contains_agent_provider(self):
         assert "agent_provider" in SETTINGS_ENV_VARS
@@ -478,8 +530,8 @@ class TestSettings:
         assert config.model is None
 
     def test_agent_model_config_accepts_arbitrary_model_string(self):
-        config = AgentModelConfig(model="claude-opus-5-5")
-        assert config.model == "claude-opus-5-5"
+        config = AgentModelConfig(model="claude-sonnet-5-5")
+        assert config.model == "claude-sonnet-5-5"
 
     def test_default_agent_models_have_no_explicit_model(self):
         for agent_name, config in DEFAULT_AGENT_MODELS.items():

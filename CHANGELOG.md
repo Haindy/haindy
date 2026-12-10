@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.0] - 2026-12-10
+
+### Changed
+
+- Planning and computer use now default to GPT-6.2 Sol, Claude Sonnet 5.5 and Gemini 4 Hydrogen. Codex planning also defaults to Sol. Select GPT-6.2 Astra, Claude Opus or Haiku 5.5, or Gemini 4 Neon or Carbon with `haindy provider set-model`.
+- Existing default settings migrate on upgrade. To keep using Opus 5.5 from an older settings file, select it again for planning or computer use. Opus overrides in environment variables or per-agent settings take priority.
+- Updated the provider SDKs, model-specific request parameters and Gemini 4 browser, desktop and mobile tool declarations.
+
+### Fixed
+
+- Per-agent model settings in JSON now survive environment loading. OpenAI computer-use overrides are preserved when another computer-use provider is active.
+
 ## [0.8.1] - 2026-09-29
 
 ### Changed

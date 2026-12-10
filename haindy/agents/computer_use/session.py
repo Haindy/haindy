@@ -9,7 +9,12 @@ from typing import Any
 
 from openai import AsyncOpenAI
 
-from haindy.config.settings import Settings
+from haindy.config.settings import (
+    DEFAULT_ANTHROPIC_MODEL,
+    DEFAULT_GOOGLE_MODEL,
+    DEFAULT_OPENAI_MODEL,
+    Settings,
+)
 from haindy.core.coordinate_cache import CoordinateCache
 from haindy.core.interfaces import AutomationDriver
 from haindy.monitoring.debug_logger import DebugLogger
@@ -147,17 +152,17 @@ class ComputerUseSession(
         ):
             raise ValueError(
                 "OpenAI computer-use model 'computer-use-preview' is no longer "
-                "supported. Set HAINDY_COMPUTER_USE_MODEL=gpt-6-sol."
+                f"supported. Set HAINDY_COMPUTER_USE_MODEL={DEFAULT_OPENAI_MODEL}."
             )
         self._google_model = (
             model
             if model and self._provider == "google"
-            else getattr(settings, "google_cu_model", "gemini-3.8-flash")
+            else getattr(settings, "google_cu_model", DEFAULT_GOOGLE_MODEL)
         )
         self._anthropic_model = (
             model
             if model and self._provider == "anthropic"
-            else getattr(settings, "anthropic_cu_model", "claude-opus-5-5")
+            else getattr(settings, "anthropic_cu_model", DEFAULT_ANTHROPIC_MODEL)
         )
         self._model = {
             "google": self._google_model,

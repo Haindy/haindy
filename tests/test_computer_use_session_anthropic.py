@@ -21,9 +21,13 @@ pytest_plugins = ("tests.computer_use_session_support",)
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "model", ["claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5"]
+)
 async def test_computer_use_session_anthropic_provider_executes_action(
-    mock_client, mock_browser, session_settings
+    mock_client, mock_browser, session_settings, model
 ):
+    session_settings.anthropic_cu_model = model
     session_settings.cu_provider = "anthropic"
     session_settings.anthropic_api_key = "test-key"
 
@@ -74,6 +78,7 @@ async def test_computer_use_session_anthropic_provider_executes_action(
     initial_payload = create.await_args_list[0].kwargs
     follow_up_payload = create.await_args_list[1].kwargs
     for payload in (initial_payload, follow_up_payload):
+        assert payload["model"] == model
         assert payload["tools"] == [expected_toolset]
         assert "betas" not in payload
     tool_result = follow_up_payload["messages"][-1]["content"][0]
@@ -255,7 +260,7 @@ async def test_anthropic_error_tool_result_uses_text_only_content(
         previous_response={"content": []},
         turns=[failed_turn],
         metadata={},
-        model="claude-opus-5-5",
+        model="claude-sonnet-5-5",
     )
 
     tool_result = payload["messages"][-1]["content"][0]
@@ -302,7 +307,7 @@ async def test_anthropic_follow_up_adds_shared_grounding_text_and_preserves_turn
         previous_response={"content": []},
         turns=[successful_turn],
         metadata={"interaction_mode": "observe_only"},
-        model="claude-opus-5-5",
+        model="claude-sonnet-5-5",
     )
 
     content = payload["messages"][-1]["content"]
@@ -333,7 +338,7 @@ async def test_anthropic_computer_use_calls_do_not_pass_request_timeout(
         anthropic_client=make_anthropic_client(create),
     )
 
-    payload = {"model": "claude-opus-5-5", "messages": []}
+    payload = {"model": "claude-sonnet-5-5", "messages": []}
     await session._create_anthropic_response(payload)
 
     create.assert_awaited_once_with(**payload)
@@ -357,7 +362,7 @@ async def test_anthropic_computer_use_logs_failed_request_attempt(
 
     with pytest.raises(RuntimeError, match="anthropic request failed"):
         await session._create_anthropic_response(
-            {"model": "claude-opus-5-5", "messages": []},
+            {"model": "claude-sonnet-5-5", "messages": []},
             agent="computer_use.anthropic.initial",
             prompt="Open the app",
             request_payload_for_log={"request": "sanitized"},

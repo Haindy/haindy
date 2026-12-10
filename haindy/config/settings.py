@@ -37,13 +37,14 @@ SUPPORTED_AGENT_PROVIDERS: tuple[str, ...] = (
     "anthropic",
 )
 SUPPORTED_CU_PROVIDERS: tuple[str, ...] = ("openai", "google", "anthropic")
-SUPPORTED_OPENAI_MODEL = "gpt-6-sol"
-SUPPORTED_OPENAI_COMPUTER_USE_MODEL = "gpt-6-sol"
+DEFAULT_OPENAI_MODEL = "gpt-6.2-sol"
+SUPPORTED_OPENAI_MODELS = (DEFAULT_OPENAI_MODEL, "gpt-6.2-astra")
 LEGACY_OPENAI_COMPUTER_USE_MODEL = "computer-use-preview"
 PREVIOUS_OPENAI_DEFAULT_MODELS = {
     "gpt-5.4",
     "gpt-5.5",
     "gpt-5.6-sol",
+    "gpt-6-sol",
 }
 PREVIOUS_ANTHROPIC_DEFAULT_MODELS = {
     "claude-sonnet-4-6",
@@ -51,22 +52,23 @@ PREVIOUS_ANTHROPIC_DEFAULT_MODELS = {
     "claude-opus-4-8",
     "claude-opus-5",
 }
-SUPPORTED_ANTHROPIC_MODEL = "claude-opus-5-5"
-SUPPORTED_GOOGLE_MODEL = "gemini-3.8-flash"
+DEFAULT_ANTHROPIC_MODEL = "claude-sonnet-5-5"
+DEFAULT_GOOGLE_MODEL = "gemini-4-hydrogen"
 PREVIOUS_GOOGLE_DEFAULT_MODELS = {
     "gemini-3-flash-preview",
     "gemini-3.7-flash",
+    "gemini-3.8-flash",
 }
 DEFAULT_NON_CU_PROVIDER_MODELS: dict[str, str] = {
-    "openai": SUPPORTED_OPENAI_MODEL,
-    "openai-codex": SUPPORTED_OPENAI_MODEL,
-    "google": SUPPORTED_GOOGLE_MODEL,
-    "anthropic": SUPPORTED_ANTHROPIC_MODEL,
+    "openai": DEFAULT_OPENAI_MODEL,
+    "openai-codex": DEFAULT_OPENAI_MODEL,
+    "google": DEFAULT_GOOGLE_MODEL,
+    "anthropic": DEFAULT_ANTHROPIC_MODEL,
 }
 DEFAULT_CU_PROVIDER_MODELS: dict[str, str] = {
-    "openai": SUPPORTED_OPENAI_COMPUTER_USE_MODEL,
-    "google": SUPPORTED_GOOGLE_MODEL,
-    "anthropic": SUPPORTED_ANTHROPIC_MODEL,
+    "openai": DEFAULT_OPENAI_MODEL,
+    "google": DEFAULT_GOOGLE_MODEL,
+    "anthropic": DEFAULT_ANTHROPIC_MODEL,
 }
 PROJECT_ID_HASH_LENGTH = 12
 
@@ -74,7 +76,7 @@ PROJECT_ID_HASH_LENGTH = 12
 def _migrate_previous_openai_default_model(value: str) -> str:
     normalized = str(value or "").strip()
     if normalized in PREVIOUS_OPENAI_DEFAULT_MODELS:
-        return SUPPORTED_OPENAI_MODEL
+        return DEFAULT_OPENAI_MODEL
     return normalized
 
 
@@ -88,7 +90,7 @@ def _migrate_previous_anthropic_default_model(value: str) -> str:
 def _migrate_previous_google_default_model(value: str) -> str:
     normalized = str(value or "").strip()
     if normalized in PREVIOUS_GOOGLE_DEFAULT_MODELS:
-        return SUPPORTED_GOOGLE_MODEL
+        return DEFAULT_GOOGLE_MODEL
     return normalized
 
 
@@ -318,6 +320,21 @@ class AgentModelConfig(BaseModel):
     reasoning_level: str = Field(default="medium")
     modalities: set[str] = Field(default_factory=lambda: {"text"})
 
+    @field_validator("model")
+    @classmethod
+    def migrate_previous_model(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        value = value.strip()
+        for previous, current in (
+            (PREVIOUS_OPENAI_DEFAULT_MODELS, DEFAULT_OPENAI_MODEL),
+            (PREVIOUS_GOOGLE_DEFAULT_MODELS, DEFAULT_GOOGLE_MODEL),
+            (PREVIOUS_ANTHROPIC_DEFAULT_MODELS, DEFAULT_ANTHROPIC_MODEL),
+        ):
+            if value in previous:
+                return current
+        return value
+
     @field_validator("reasoning_level")
     @classmethod
     def validate_reasoning_level(cls, value: str) -> str:
@@ -421,11 +438,15 @@ def _merge_runtime_env() -> dict[str, str]:
     return env_values
 
 
-def _build_agent_models(env: Mapping[str, str]) -> dict[str, AgentModelConfig]:
-    configured_models: dict[str, AgentModelConfig] = {}
+def _build_agent_models(
+    env: Mapping[str, str], saved: dict[str, Any]
+) -> dict[str, AgentModelConfig]:
+    configured_models = dict(saved)
 
     for agent_name, prefix in AGENT_ENV_PREFIX.items():
         config_payload = DEFAULT_AGENT_MODELS[agent_name].model_dump()
+
+        config_payload.update(saved.get(agent_name, {}))
 
         model_override = env.get(f"{prefix}_MODEL")
         if model_override:
@@ -483,7 +504,9 @@ def load_settings(env: Mapping[str, str] | None = None) -> "Settings":
             continue
         payload[field_name] = _parse_env_field(field_name, raw_value)
 
-    payload["agent_models"] = _build_agent_models(raw_env)
+    payload["agent_models"] = _build_agent_models(
+        raw_env, payload.get("agent_models", {})
+    )
     return Settings(**payload)
 
 
@@ -749,25 +772,13 @@ class Settings(BaseModel):
         default=80, ge=1, le=100, description="Screenshot JPEG quality"
     )
 
-    @field_validator("openai_model")
+    @field_validator("openai_model", "openai_codex_model")
     @classmethod
     def validate_openai_model(cls, value: str) -> str:
         value = _migrate_previous_openai_default_model(value)
-        if value != SUPPORTED_OPENAI_MODEL:
+        if value not in SUPPORTED_OPENAI_MODELS:
             raise ValueError(
-                f"Unsupported OpenAI model '{value}' for openai_model. "
-                f"Supported model is '{SUPPORTED_OPENAI_MODEL}'."
-            )
-        return value
-
-    @field_validator("openai_codex_model")
-    @classmethod
-    def validate_openai_codex_model(cls, value: str) -> str:
-        value = _migrate_previous_openai_default_model(value)
-        if value != SUPPORTED_OPENAI_MODEL:
-            raise ValueError(
-                f"Unsupported OpenAI model '{value}' for openai_codex_model. "
-                f"Supported model is '{SUPPORTED_OPENAI_MODEL}'."
+                f"Unsupported OpenAI model '{value}'. Choose from {', '.join(SUPPORTED_OPENAI_MODELS)}."
             )
         return value
 
@@ -1110,7 +1121,7 @@ class Settings(BaseModel):
         ):
             raise ValueError(
                 "OpenAI computer-use model 'computer-use-preview' is no longer "
-                "supported. Set HAINDY_COMPUTER_USE_MODEL=gpt-6-sol."
+                f"supported. Set HAINDY_COMPUTER_USE_MODEL={DEFAULT_OPENAI_MODEL}."
             )
         return self
 

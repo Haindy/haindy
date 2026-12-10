@@ -18,10 +18,10 @@ from haindy.models.openai_client import OpenAIClient
 
 def _make_settings(
     provider: str = "openai",
-    openai_model: str = "gpt-6-sol",
-    openai_codex_model: str = "gpt-6-sol",
-    anthropic_model: str = "claude-opus-5-5",
-    google_model: str = "gemini-3.8-flash",
+    openai_model: str = "gpt-6.2-sol",
+    openai_codex_model: str = "gpt-6.2-sol",
+    anthropic_model: str = "claude-sonnet-5-5",
+    google_model: str = "gemini-4-hydrogen",
     model_log_path: Path | None = None,
 ) -> MagicMock:
     s = MagicMock()
@@ -71,7 +71,7 @@ class TestBaseAgent:
             agent = BaseAgent(name="TestAgent")
 
         assert agent.name == "TestAgent"
-        assert agent.model == "gpt-6-sol"
+        assert agent.model == "gpt-6.2-sol"
         assert "TestAgent" in agent.system_prompt
         assert "HAINDY" in agent.system_prompt
         assert agent.temperature == 0.7

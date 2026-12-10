@@ -9,7 +9,7 @@ import logging
 import re
 from typing import Any
 
-from haindy.config.settings import get_settings
+from haindy.config.settings import DEFAULT_ANTHROPIC_MODEL, get_settings
 from haindy.models.errors import ModelCallError
 from haindy.models.llm_client import dispatch_observer
 from haindy.models.openai_client import ResponseStreamObserver
@@ -17,8 +17,6 @@ from haindy.models.structured_output import (
     extract_json_schema_definition,
     response_format_expects_json,
 )
-
-DEFAULT_ANTHROPIC_MODEL = "claude-opus-5-5"
 
 logger = logging.getLogger("anthropic_client")
 
@@ -42,17 +40,23 @@ _EFFORT_MODEL_PREFIXES = (
     "claude-opus-4-7",
     "claude-opus-4-8",
     "claude-opus-5",
+    "claude-sonnet-5-5",
+    "claude-haiku-5-5",
     "claude-sonnet-4-6",
 )
 _SAMPLING_UNSUPPORTED_MODEL_PREFIXES = (
     "claude-opus-4-7",
     "claude-opus-4-8",
     "claude-opus-5",
+    "claude-sonnet-5-5",
+    "claude-haiku-5-5",
 )
 _XHIGH_EFFORT_MODEL_PREFIXES = (
     "claude-opus-4-7",
     "claude-opus-4-8",
     "claude-opus-5",
+    "claude-sonnet-5-5",
+    "claude-haiku-5-5",
 )
 
 
