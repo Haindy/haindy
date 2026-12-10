@@ -40,6 +40,7 @@ The most commonly changed fields:
 
 ```json
 {
+  "model_defaults_version": 2,
   "agent": {
     "provider": "openai"
   },
@@ -47,19 +48,19 @@ The most commonly changed fields:
     "provider": "google"
   },
   "openai": {
-    "model": "gpt-6-sol",
-    "computer_use_model": "gpt-6-sol"
+    "model": "gpt-6.2-sol",
+    "computer_use_model": "gpt-6.2-sol"
   },
   "openai-codex": {
-    "model": "gpt-6-sol"
+    "model": "gpt-6.2-sol"
   },
   "google": {
-    "model": "gemini-3.8-flash",
-    "computer_use_model": "gemini-3.8-flash"
+    "model": "gemini-4-hydrogen",
+    "computer_use_model": "gemini-4-hydrogen"
   },
   "anthropic": {
-    "model": "claude-opus-5-5",
-    "computer_use_model": "claude-opus-5-5"
+    "model": "claude-sonnet-5-5",
+    "computer_use_model": "claude-sonnet-5-5"
   },
   "execution": {
     "automation_backend": "desktop"
@@ -73,6 +74,23 @@ The most commonly changed fields:
 Provider models are stored per provider. Use `openai.model`, `openai-codex.model`,
 `google.model`, `anthropic.model`, plus provider-specific
 `<provider>.computer_use_model` entries for CU-capable providers.
+
+The same model IDs work for planning and computer use. OpenAI also accepts
+`gpt-6.2-astra`, Anthropic accepts `claude-opus-5-5` and `claude-haiku-5-5`,
+and Google accepts `gemini-4-neon` and `gemini-4-carbon`. Codex uses the
+OpenAI planning models.
+
+```bash
+haindy provider set-model openai-codex gpt-6.2-astra
+haindy provider set-model anthropic claude-opus-5-5 --computer-use
+haindy provider set-model google gemini-4-neon
+```
+
+On upgrade, unversioned settings files that contain the former Anthropic
+provider default (`claude-opus-5-5`) resolve to Sonnet. Use `provider set-model`
+to select Opus again for either role. Environment and per-agent Opus overrides
+remain explicit. For hand-written settings, `"model_defaults_version": 2`
+preserves explicit Opus selections.
 
 Key sections:
 

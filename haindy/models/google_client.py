@@ -10,7 +10,7 @@ import re
 from inspect import isawaitable
 from typing import Any
 
-from haindy.config.settings import get_settings
+from haindy.config.settings import DEFAULT_GOOGLE_MODEL, get_settings
 from haindy.models.errors import ModelCallError
 from haindy.models.llm_client import dispatch_observer
 from haindy.models.openai_client import ResponseStreamObserver
@@ -26,6 +26,7 @@ _SAMPLING_UNSUPPORTED_MODEL_PREFIXES = (
     "gemini-3.6-flash",
     "gemini-3.7-flash",
     "gemini-3.8-flash",
+    "gemini-4-",
 )
 
 genai: Any | None
@@ -59,7 +60,7 @@ class GoogleClient:
     def __init__(self, model: str | None = None) -> None:
         settings = get_settings()
         self._api_key = settings.vertex_api_key
-        self._model = model or settings.google_model or "gemini-3.8-flash"
+        self._model = model or settings.google_model or DEFAULT_GOOGLE_MODEL
         self.model = self._model
         self._vertex_project = getattr(settings, "vertex_project", "") or ""
         self._vertex_location = (
@@ -95,7 +96,7 @@ class GoogleClient:
 
     @staticmethod
     def _supports_sampling_parameters(model: str) -> bool:
-        normalized = str(model or "").strip().lower()
+        normalized = str(model or "").strip().lower().rsplit("/", 1)[-1]
         return not any(
             normalized.startswith(prefix)
             for prefix in _SAMPLING_UNSUPPORTED_MODEL_PREFIXES

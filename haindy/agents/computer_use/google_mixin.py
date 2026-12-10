@@ -843,18 +843,18 @@ class GoogleComputerUseMixin:
         """Build Interactions API tool declarations for Google CU."""
         spec = runtime_environment_spec(self._normalize_environment_name(environment))
         effective_model = model or self._google_model
-        uses_google_3x_schema = self._is_google_3x_model(effective_model)
+        native_environments = self._supports_google_native_environments(effective_model)
         tool: dict[str, Any] = {"type": "computer_use"}
         interaction_environment = self._map_google_interaction_environment(
             environment, effective_model
         )
         if interaction_environment:
             tool["environment"] = interaction_environment
-        if uses_google_3x_schema:
+        if native_environments:
             excluded_functions = (
-                self._GOOGLE_3X_MOBILE_EXCLUDED_PREDEFINED_FUNCTIONS
+                self._GOOGLE_NATIVE_MOBILE_EXCLUDED_PREDEFINED_FUNCTIONS
                 if spec.is_mobile
-                else self._GOOGLE_3X_DESKTOP_EXCLUDED_PREDEFINED_FUNCTIONS
+                else self._GOOGLE_NATIVE_DESKTOP_EXCLUDED_PREDEFINED_FUNCTIONS
             )
             tool["excluded_predefined_functions"] = list(excluded_functions)
         elif spec.is_mobile:
@@ -866,7 +866,7 @@ class GoogleComputerUseMixin:
             return [
                 tool,
                 *self._google_mobile_function_tools(
-                    include_open_app_and_long_press=not uses_google_3x_schema
+                    include_open_app_and_long_press=not native_environments
                 ),
             ]
 
@@ -1219,15 +1219,15 @@ class GoogleComputerUseMixin:
 
         spec = runtime_environment_spec(self._normalize_environment_name(environment))
         effective_model = model or self._google_model
-        uses_google_3x_schema = self._is_google_3x_model(effective_model)
+        native_environments = self._supports_google_native_environments(effective_model)
         computer_use_kwargs: dict[str, Any] = {
             "environment": self._map_google_environment(environment, effective_model),
         }
-        if uses_google_3x_schema:
+        if native_environments:
             excluded_functions = (
-                self._GOOGLE_3X_MOBILE_EXCLUDED_PREDEFINED_FUNCTIONS
+                self._GOOGLE_NATIVE_MOBILE_EXCLUDED_PREDEFINED_FUNCTIONS
                 if spec.is_mobile
-                else self._GOOGLE_3X_DESKTOP_EXCLUDED_PREDEFINED_FUNCTIONS
+                else self._GOOGLE_NATIVE_DESKTOP_EXCLUDED_PREDEFINED_FUNCTIONS
             )
             computer_use_kwargs["excluded_predefined_functions"] = list(
                 excluded_functions
@@ -1243,7 +1243,7 @@ class GoogleComputerUseMixin:
         if spec.is_mobile:
             tools.append(
                 self._google_mobile_custom_tools(
-                    include_open_app_and_long_press=not uses_google_3x_schema
+                    include_open_app_and_long_press=not native_environments
                 )
             )
         else:

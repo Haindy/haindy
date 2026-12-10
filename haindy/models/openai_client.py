@@ -17,11 +17,13 @@ from haindy.auth import (
     OpenAIAuthManager,
     ResolvedOpenAIAuth,
 )
-from haindy.config.settings import get_settings
+from haindy.config.settings import (
+    DEFAULT_OPENAI_MODEL,
+    SUPPORTED_OPENAI_MODELS,
+    get_settings,
+)
 from haindy.models.errors import ModelCallError
 from haindy.models.structured_output import extract_json_schema_definition
-
-SUPPORTED_OPENAI_MODEL = "gpt-6-sol"
 
 
 class ResponseStreamObserver(Protocol):
@@ -49,7 +51,7 @@ class OpenAIClient:
 
     def __init__(
         self,
-        model: str = "gpt-6-sol",
+        model: str = DEFAULT_OPENAI_MODEL,
         api_key: str | None = None,
         max_retries: int = 3,
         reasoning_level: str = "medium",
@@ -83,10 +85,10 @@ class OpenAIClient:
             settings.openai_request_timeout_seconds
         )
 
-        if model != SUPPORTED_OPENAI_MODEL:
+        if model not in SUPPORTED_OPENAI_MODELS:
             raise ValueError(
                 f"Unsupported OpenAI model '{model}'. "
-                f"Supported model is '{SUPPORTED_OPENAI_MODEL}'."
+                f"Choose from {', '.join(SUPPORTED_OPENAI_MODELS)}."
             )
         self.model = model
 
@@ -271,21 +273,13 @@ class OpenAIClient:
         Returns:
             Estimated cost in USD
         """
-        model_pricing = {
-            "prompt": 2.0 / 1_000_000,
-            "completion": 10.0 / 1_000_000,
-        }
-
-        prompt_cost = usage.get("prompt_tokens", 0) * model_pricing["prompt"]
-        completion_cost = (
-            usage.get("completion_tokens", 0) * model_pricing["completion"]
+        prompt_rate, output_rate = (
+            (8.0, 40.0) if self.model == "gpt-6.2-astra" else (2.0, 10.0)
         )
-
-        return prompt_cost + completion_cost
-
-    def _supports_responses_temperature(self, reasoning_level: str | None) -> bool:
-        """Return True if the Responses model accepts the temperature parameter."""
-        return (reasoning_level or "medium") == "none"
+        return (
+            usage.get("prompt_tokens", 0) * prompt_rate
+            + usage.get("completion_tokens", 0) * output_rate
+        ) / 1_000_000
 
     async def _call_responses_api(
         self,
@@ -328,10 +322,11 @@ class OpenAIClient:
             kwargs["text"] = {"format": text_config}
 
         if reasoning_level:
-            kwargs["reasoning"] = {"effort": reasoning_level}
-
-        if self._supports_responses_temperature(reasoning_level or "medium"):
-            kwargs["temperature"] = temperature
+            kwargs["reasoning"] = {
+                "effort": "low"
+                if reasoning_level in {"none", "minimal"}
+                else reasoning_level
+            }
 
         client = await self._get_client(auth)
         response = await client.responses.create(
@@ -421,10 +416,11 @@ class OpenAIClient:
             kwargs["text"] = {"format": text_config}
 
         if reasoning_level:
-            kwargs["reasoning"] = {"effort": reasoning_level}
-
-        if self._supports_responses_temperature(reasoning_level or "medium"):
-            kwargs["temperature"] = temperature
+            kwargs["reasoning"] = {
+                "effort": "low"
+                if reasoning_level in {"none", "minimal"}
+                else reasoning_level
+            }
 
         usage_totals = {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0}
         last_reported_usage = dict(usage_totals)
