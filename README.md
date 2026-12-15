@@ -121,6 +121,15 @@ apply. To send a full image with the first OpenAI Computer Use request, set
 trip but adds an image upload even when the model would have acted directly.
 It is off by default. See the [benchmark and timing guide](docs/RUNBOOK.md#computer-use-evidence-and-timing).
 
+To try local observation on a single X11 display, Android or compatible iOS
+target, set `HAINDY_CU_LOCAL_OBSERVATION=true` before starting a session.
+It is off by default. HAINDY checks the target before input and waits for
+a visible change to settle. An unchanged screen can use the entire
+`HAINDY_CU_OBSERVATION_TIMEOUT_MS` budget (5,000 ms by default). A changed
+layout can stop a queued action. Check the returned screen before proceeding.
+See [limits and rollback](docs/RUNBOOK.md#local-observation) and
+[paired results](docs/research/LOCAL_OBSERVATION.md).
+
 ### Session variables
 
 Store values your agent can reference across commands:

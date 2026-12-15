@@ -11,6 +11,7 @@ from typing import ClassVar
 
 from haindy.core.interfaces import AutomationDriver
 from haindy.mobile.idb_client import IDBClient, IDBClientProtocol
+from haindy.runtime.observation import Observation
 
 _PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 # Matches the Python-repr output from `idb describe`:
@@ -82,6 +83,7 @@ class IOSDriver(AutomationDriver):
         )
         self._preferred_udid = (preferred_udid or "").strip() or None
         self._bundle_id: str | None = None
+        self.observation: Observation | None = None
         self._started = False
         self._last_screenshot_size: tuple[int, int] | None = None
         # Logical point dimensions (what idb commands expect); cached after first describe.
@@ -99,6 +101,9 @@ class IOSDriver(AutomationDriver):
         self._started = True
 
     async def stop(self) -> None:
+        if self.observation is not None:
+            await self.observation.close()
+            self.observation = None
         # No `idb kill`: it kills every idb companion on the host, including
         # ones other tools or agents are using.
         self._started = False
@@ -336,7 +341,21 @@ class IOSDriver(AutomationDriver):
         )
         self._capture_call("scroll_by_pixels", {"x": x, "y": y, "smooth": smooth})
 
+    async def read_frame(self) -> bytes:
+        """Use idb stdout only. The file-based fallback is for single captures."""
+        await self._ensure_ready()
+        result = await self.idb.run_idb("screenshot", "-")
+        size = self._parse_png_size(result.stdout)
+        if not size:
+            raise RuntimeError("idb did not return a PNG on stdout")
+        if self._last_screenshot_size != size:
+            self._logical_size = None
+        self._last_screenshot_size = size
+        return result.stdout
+
     async def screenshot(self) -> bytes:
+        if self.observation:
+            return await self.observation.fresh()
         await self._ensure_ready()
         screenshot_bytes = await self._screenshot_idb()
         if screenshot_bytes is None:

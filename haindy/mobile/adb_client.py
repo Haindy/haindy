@@ -86,9 +86,12 @@ class ADBClient:
                 process.communicate(),
                 timeout=effective_timeout,
             )
-        except asyncio.TimeoutError as exc:
-            process.kill()
+        except (asyncio.TimeoutError, asyncio.CancelledError) as exc:
+            if process.returncode is None:
+                process.kill()
             await process.communicate()
+            if isinstance(exc, asyncio.CancelledError):
+                raise
             command_str = " ".join(normalized)
             raise TimeoutError(
                 f"ADB command timed out after {effective_timeout:.1f}s: {command_str}"

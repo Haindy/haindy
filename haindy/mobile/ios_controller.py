@@ -8,6 +8,7 @@ from types import TracebackType
 from haindy.config.settings import get_settings
 from haindy.mobile.ios_driver import IOSDriver
 from haindy.monitoring.logger import get_logger
+from haindy.runtime.observation import Observation, activate
 
 
 class IOSController:
@@ -27,6 +28,16 @@ class IOSController:
 
     async def start(self) -> None:
         await self.driver.start()
+        if self.settings.cu_local_observation and self.driver.observation is None:
+            await activate(
+                self.driver,
+                Observation(
+                    self.driver.read_frame,
+                    surface=lambda: self.driver.idb.udid or "",
+                    mobile=True,
+                    budget_ms=self.settings.cu_observation_timeout_ms,
+                ),
+            )
         self._initialized = True
         self.logger.info("iOS controller started")
 

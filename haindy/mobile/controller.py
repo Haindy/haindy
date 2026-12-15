@@ -8,6 +8,7 @@ from types import TracebackType
 from haindy.config.settings import get_settings
 from haindy.mobile.driver import MobileDriver
 from haindy.monitoring.logger import get_logger
+from haindy.runtime.observation import Observation, activate
 
 
 class MobileController:
@@ -27,6 +28,16 @@ class MobileController:
 
     async def start(self) -> None:
         await self.driver.start()
+        if self.settings.cu_local_observation and self.driver.observation is None:
+            await activate(
+                self.driver,
+                Observation(
+                    self.driver.read_frame,
+                    surface=lambda: self.driver.adb.serial or "",
+                    mobile=True,
+                    budget_ms=self.settings.cu_observation_timeout_ms,
+                ),
+            )
         self._initialized = True
         self.logger.info("Mobile controller started")
 

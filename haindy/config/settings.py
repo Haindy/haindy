@@ -175,6 +175,8 @@ SETTINGS_ENV_VARS: dict[str, str] = {
     "cu_safety_policy": "HAINDY_CU_SAFETY_POLICY",
     "openai_cu_transport": "HAINDY_OPENAI_CU_TRANSPORT",
     "openai_cu_initial_screenshot": "HAINDY_OPENAI_CU_INITIAL_SCREENSHOT",
+    "cu_local_observation": "HAINDY_CU_LOCAL_OBSERVATION",
+    "cu_observation_timeout_ms": "HAINDY_CU_OBSERVATION_TIMEOUT_MS",
     "cu_visual_mode": "HAINDY_CU_VISUAL_MODE",
     "cu_cartography_model": "HAINDY_CU_CARTOGRAPHY_MODEL",
     "cu_keyframe_max_turns": "HAINDY_CU_KEYFRAME_MAX_TURNS",
@@ -844,6 +846,15 @@ class Settings(BaseModel):
     openai_cu_initial_screenshot: bool = Field(
         default=False,
         description="Include an available full screenshot on the first OpenAI computer-use request",
+    )
+    cu_local_observation: bool = Field(
+        default=False, description="Use bounded local observation on supported surfaces"
+    )
+    cu_observation_timeout_ms: int = Field(
+        default=5000,
+        ge=250,
+        le=10000,
+        description="Maximum observation time after each input",
     )
     cu_visual_mode: str = Field(
         default="keyframe_patch",

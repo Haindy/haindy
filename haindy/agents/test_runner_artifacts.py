@@ -12,6 +12,7 @@ from haindy.core.types import TestCase, TestStep
 from haindy.monitoring import loop_timing
 from haindy.monitoring.logger import get_logger
 from haindy.runtime.evidence import EvidenceManager
+from haindy.runtime.observation import observer_for
 
 logger = get_logger(__name__)
 
@@ -101,7 +102,7 @@ class TestRunnerArtifacts:
             float(self._settings.actions_computer_tool_stabilization_wait_ms) / 1000.0,
             0.0,
         )
-        if wait_seconds:
+        if wait_seconds and not observer_for(self._automation_driver):
             with loop_timing.Phase("initial_wait", requested_ms=wait_seconds * 1000):
                 await asyncio.sleep(wait_seconds)
 

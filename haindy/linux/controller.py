@@ -6,7 +6,9 @@ from pathlib import Path
 
 from haindy.config.settings import get_settings
 from haindy.linux.driver import DesktopDriver
+from haindy.linux.screen_capture import X11Source
 from haindy.monitoring.logger import get_logger
+from haindy.runtime.observation import Observation, activate
 
 
 class DesktopController:
@@ -32,6 +34,17 @@ class DesktopController:
 
     async def start(self) -> None:
         await self.driver.start()
+        if self.settings.cu_local_observation and self.driver.observation is None:
+            source = X11Source(self.driver.screen_capture)
+            await activate(
+                self.driver,
+                Observation(
+                    source.read,
+                    surface=lambda: source.legacy.display,
+                    release=source.close,
+                    budget_ms=self.settings.cu_observation_timeout_ms,
+                ),
+            )
         self._initialized = True
         self.logger.info("Desktop controller started")
 

@@ -1,0 +1,255 @@
+"""One serialized, demand-driven observation burst per input or fresh read."""
+
+from __future__ import annotations
+
+import asyncio
+import io
+import logging
+import time
+from collections import deque
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from types import TracebackType
+from typing import Any, Literal, Self
+
+from PIL import Image, ImageChops
+
+from haindy.monitoring import loop_timing
+
+Point = tuple[int, int] | None
+Outcome = Literal["stable", "unchanged", "timeout", "fresh"]
+MAX_PIXELS = 16_777_216
+
+
+@dataclass(frozen=True)
+class Frame:
+    surface: str
+    size: tuple[int, int]
+    sequence: int
+    started: float
+    png: bytes
+
+
+@dataclass(frozen=True)
+class Selection:
+    frame: Frame
+    outcome: Outcome
+
+
+class ObsoleteFrame(RuntimeError):
+    """The device or geometry no longer matches an action's source."""
+
+
+def observer_for(driver: Any) -> Observation | None:
+    owner = getattr(driver, "observation", None)
+    return owner if isinstance(owner, Observation) else None
+
+
+def _open(data: bytes) -> Image.Image:
+    if len(data) > 64 * 1024 * 1024:
+        raise ValueError("Observation exceeds the encoded byte limit")
+    image = Image.open(io.BytesIO(data), formats=["PNG"])
+    if image.width * image.height > MAX_PIXELS:
+        raise ValueError("Observation exceeds the capture limit")
+    return image
+
+
+def _signature(image: Image.Image, target: Point) -> tuple[Image.Image, bytes]:
+    # Preserve the exact color of tiny controls near the input. Reduce distant
+    # regions so isolated cursor and status-bar updates do not reset settling.
+    roi = b""
+    if target is not None:
+        x, y = target
+        roi = image.crop((x - 48, y - 48, x + 49, y + 49)).convert("RGB").tobytes()
+    image.thumbnail((192, 144), Image.Resampling.BOX)
+    return image.convert("RGB"), roi
+
+
+def changed(before: bytes, after: bytes, target: Point = None) -> bool:
+    """Compare visible layout and the native-resolution target neighborhood."""
+    if before == after:
+        return False
+    with _open(before) as a, _open(after) as b:
+        if a.size != b.size:
+            return True
+        small_a, roi_a = _signature(a, target)
+        small_b, roi_b = _signature(b, target)
+        if roi_a != roi_b:
+            return True
+        diff = ImageChops.difference(small_a, small_b)
+        return sum(sum(channel.histogram()[12:]) for channel in diff.split()) >= 96
+
+
+class Observation:
+    """No autonomous producer. Only the lock holder may request a frame."""
+
+    def __init__(
+        self,
+        read: Callable[[], Awaitable[bytes]],
+        *,
+        surface: Callable[[], str],
+        release: Callable[[], None] | None = None,
+        budget_ms: int = 5000,
+        mobile: bool = False,
+        clock: Callable[[], float] = time.monotonic,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+    ) -> None:
+        self.read = read
+        self.surface = surface
+        self.release = release
+        self.budget = budget_ms / 1000
+        self.mobile = mobile
+        self.clock = clock
+        self.sleep = sleep
+        self.history: deque[Frame] = deque(maxlen=3)
+        self._lock = asyncio.Lock()
+        self._sequence = 0
+        self._epoch = 0
+        self._closed = False
+        self._owner: asyncio.Task[Any] | None = None
+        self._surface = ""
+        self._pending = False
+
+    async def __aenter__(self) -> Self:
+        # A concurrent screenshot can wait behind a running input, but
+        # additional clients cannot build an unbounded queue of old requests.
+        if self._pending or self._owner is asyncio.current_task():
+            raise ObsoleteFrame("Capture already pending")
+        self._pending = True
+        try:
+            await self._lock.acquire()
+        finally:
+            self._pending = False
+        try:
+            if self._closed:
+                raise ObsoleteFrame("Observation owner closed")
+            self._surface = self.surface()
+            self._owner = asyncio.current_task()
+            return self
+        except BaseException:
+            self._lock.release()
+            raise
+
+    async def __aexit__(
+        self,
+        kind: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
+        self.invalidate()
+        self._owner = None
+        try:
+            if self.release:
+                self.release()
+        finally:
+            self._lock.release()
+
+    def invalidate(self) -> None:
+        self._epoch += 1
+        self.history.clear()
+
+    async def close(self) -> None:
+        self._closed = True
+        self.invalidate()
+        if self._owner and self._owner is not asyncio.current_task():
+            self._owner.cancel()
+            async with self._lock:
+                pass
+
+    async def fresh(self) -> bytes:
+        async with self:
+            return (await self.sample(timed=False)).png
+
+    async def screenshot(self) -> bytes:
+        """Read a transient frame without going through driver retention."""
+        return await self.read()
+
+    async def sample(self, *, timed: bool = True) -> Frame:
+        if self._owner is not asyncio.current_task() or self._closed:
+            raise ObsoleteFrame("No active capture burst")
+        epoch = self._epoch
+        started = self.clock()
+        data = await loop_timing.capture(self) if timed else await self.read()
+        if epoch != self._epoch or self._surface != self.surface():
+            raise ObsoleteFrame("Capture superseded or target disconnected")
+        with _open(data) as image:
+            size = image.size
+            image.verify()
+        if self.history and self.history[-1].size != size:
+            self.history.clear()
+        self._sequence += 1
+        frame = Frame(self._surface, size, self._sequence, started, data)
+        self.history.append(frame)
+        return frame
+
+    async def preflight(
+        self, planned: bytes | None, target: Point
+    ) -> tuple[Frame, bool]:
+        """Check the model's full planning image immediately before input."""
+        current = await self.sample()
+        with loop_timing.Phase("revalidate") as event:
+            stale = planned is None or changed(planned, current.png, target)
+            event["stale"] = stale
+        return current, stale
+
+    async def settle(self, before: Frame, target: Point = None) -> Selection:
+        """Select only a full frame whose capture began after dispatch."""
+        if not self.history or self.history[-1] is not before:
+            raise ObsoleteFrame("Input belongs to another capture burst")
+        self.invalidate()
+        start = self.clock()
+        end = start + loop_timing.remaining(self.budget)
+        previous = before
+        quiet_since = start
+        moved = False
+        with loop_timing.Phase("observe") as event:
+            limit = 12 if self.mobile else 50
+            for index in range(limit):
+                remaining = end - self.clock()
+                if remaining <= 0:
+                    break
+                deadline = asyncio.timeout(remaining)
+                try:
+                    async with deadline:
+                        frame = await self.sample()
+                except TimeoutError:
+                    if not deadline.expired():
+                        raise
+                    break
+                if frame.started < start or frame.surface != before.surface:
+                    raise ObsoleteFrame("Capture predates input or changed device")
+                if changed(previous.png, frame.png, target):
+                    moved = True
+                    quiet_since = frame.started
+                elif moved and frame.started - quiet_since >= 0.4:
+                    event.update(outcome="stable", probes=index + 1)
+                    return Selection(frame, "stable")
+                previous = frame
+                # Back off while waiting for the first reaction. A still
+                # initial screen can precede a late navigation.
+                interval = (
+                    0.4 if self.mobile else (0.10 if moved or index < 3 else 0.25)
+                )
+                delay = min(max(interval, self.budget / limit), end - self.clock())
+                if delay <= 0:
+                    break
+                await self.sleep(delay)
+            if previous is before:
+                raise TimeoutError("No post-dispatch frame before the deadline")
+            outcome: Outcome = "timeout" if moved else "unchanged"
+            event.update(outcome=outcome, probes=previous.sequence - before.sequence)
+            return Selection(previous, outcome)
+
+
+async def activate(driver: Any, owner: Observation) -> None:
+    """Probe the optional source before input. Only startup may fall back."""
+    try:
+        await owner.fresh()
+    except Exception as exc:
+        await owner.close()
+        logging.getLogger(__name__).warning(
+            "Local observation unavailable, using fixed waits",
+            extra={"reason": type(exc).__name__},
+        )
+        return
+    driver.observation = owner

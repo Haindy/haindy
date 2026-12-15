@@ -290,6 +290,13 @@ crop. If input ran but the screen could not be captured, `status` is
 `null`. The response identifies executed inputs and the unverified outcome.
 Exploration stops with an error before another assessment in this case.
 
+With [local observation](../../RUNBOOK.md#local-observation) enabled, a stale
+target stops the queued actions with `element_not_found`. Exploration can
+reassess the fresh screen. A settling timeout returns the last valid
+post-input image if available. Uncertain delivery stops with `device_error`.
+An unchanged screen can accompany a successful dispatch. The caller still
+needs to verify the intended outcome.
+
 ```
 haindy act "<instruction>" --session <id> [--timeout <seconds>]
 ```

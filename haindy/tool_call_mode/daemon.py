@@ -68,6 +68,36 @@ class ToolCallDaemon:
         self.runtime.set_pid(os.getpid())
         self._install_signal_handlers()
 
+        try:
+            await self._start_server()
+        except BaseException:
+            self._remove_signal_handlers()
+            with suppress(Exception):
+                await self.runtime.stop()
+            cleanup_session_artifacts(self.session_id)
+            raise
+
+        assert self._server is not None
+        idle_task = asyncio.create_task(self._idle_watchdog())
+        try:
+            async with self._server:
+                await self._shutdown_event.wait()
+        finally:
+            self._remove_signal_handlers()
+            idle_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await idle_task
+            await self.runtime.stop()
+            cleanup_session_artifacts(self.session_id)
+            logger.info(
+                "Tool-call daemon stopped",
+                extra={
+                    "session_id": self.session_id,
+                    "shutdown_reason": self._shutdown_reason,
+                },
+            )
+
+    async def _start_server(self) -> None:
         await self.runtime.start()
         save_session_metadata(self.runtime.metadata)
 
@@ -91,25 +121,6 @@ class ToolCallDaemon:
             "Tool-call daemon ready",
             extra={"session_id": self.session_id, "socket_path": str(self.socket_path)},
         )
-
-        idle_task = asyncio.create_task(self._idle_watchdog())
-        try:
-            async with self._server:
-                await self._shutdown_event.wait()
-        finally:
-            self._remove_signal_handlers()
-            idle_task.cancel()
-            with suppress(asyncio.CancelledError):
-                await idle_task
-            await self.runtime.stop()
-            cleanup_session_artifacts(self.session_id)
-            logger.info(
-                "Tool-call daemon stopped",
-                extra={
-                    "session_id": self.session_id,
-                    "shutdown_reason": self._shutdown_reason,
-                },
-            )
 
     async def _handle_client(
         self,

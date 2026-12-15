@@ -6,10 +6,18 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from contextlib import nullcontext
 from typing import TYPE_CHECKING, Any
 
 from haindy.core.enhanced_types import ComputerToolTurn
 from haindy.monitoring import loop_timing
+from haindy.runtime.observation import (
+    Frame,
+    ObsoleteFrame,
+    Point,
+    Selection,
+    observer_for,
+)
 
 from .common import (
     encode_png_base64,
@@ -33,6 +41,42 @@ class ComputerUseActionMixin:
     _active_turn: ComputerToolTurn | None = None
     _turn_frame: VisualFrame | None = None
 
+    async def _observation_target(
+        self: _ComputerUseSession,
+        turn: ComputerToolTurn,
+        normalized_coords: bool,
+        cache_label: str | None,
+        cache_action: str,
+        use_cache: bool,
+    ) -> Point:
+        """Resolve the native target in the same coordinate system as dispatch."""
+        point = None
+        width, height = await self._automation_driver.get_viewport_size()
+        params = turn.parameters
+        if "x" in params and "y" in params:
+            point = self._resolve_coordinates(
+                params, width, height, normalized=normalized_coords
+            )
+        elif "start_x" in params and "start_y" in params:
+            point = self._resolve_coordinates(
+                params,
+                width,
+                height,
+                normalized=normalized_coords,
+                prefix="start_",
+            )
+        if (
+            cache_label
+            and use_cache
+            and self._action_matches_cache(turn.action_type, cache_action)
+        ):
+            hit = self._coordinate_cache.lookup(
+                cache_label, cache_action, (width, height)
+            )
+            if hit:
+                point = (int(hit.x), int(hit.y))
+        return point
+
     async def _execute_tool_action(
         self: _ComputerUseSession,
         turn: ComputerToolTurn,
@@ -51,45 +95,94 @@ class ComputerUseActionMixin:
         self._turn_frame = None
         turn.metadata["action_id"] = loop_timing.begin_action()
         turn.metadata["model_turn_id"] = loop_timing.correlation().get("model_turn_id")
-        capture_clipboard = False
-        start = time.perf_counter()
+        observer = observer_for(driver)
+        observe_input = observer and turn.action_type not in {
+            "screenshot",
+            "wait",
+            "wait_5_seconds",
+            "read_clipboard",
+        }
         try:
-            with loop_timing.Phase("dispatch") as event:
-                capture_clipboard = await self._dispatch_tool_action(
-                    turn,
-                    metadata,
-                    normalized_coords,
-                    allow_unknown,
-                    environment,
-                    cache_label,
-                    cache_action,
-                    use_cache,
-                )
-                event["status"] = turn.status
-                event["observation_only"] = turn.action_type == "screenshot"
-                event["viewport"] = turn.metadata.get("resolution")
+            if self._planning_surface is not None and (
+                observer is None
+                or self._planning_surface != (observer, observer.surface())
+            ):
+                raise ObsoleteFrame("The planning session or device changed")
+            async with observer if observe_input and observer else nullcontext():
+                before: Frame | None = None
+                point: Point = None
+                if observer and observe_input:
+                    point = await self._observation_target(
+                        turn, normalized_coords, cache_label, cache_action, use_cache
+                    )
+                    before, stale = await observer.preflight(self._planning_png, point)
+                    if self._planning_surface != (observer, before.surface):
+                        raise ObsoleteFrame("The planning session or device changed")
+                    if stale or (
+                        self._last_visual_frame
+                        and self._last_visual_frame.screen_size != before.size
+                    ):
+                        turn.status = "failed"
+                        turn.metadata["observation"] = "stale_target"
+                        turn.error_message = "The screen changed during planning. Stopped before sending queued input. Reassess the current screen."
+                        await self._record_turn_snapshot(
+                            turn, metadata, turn_index, Selection(before, "fresh")
+                        )
+                        return
+
+                start = time.perf_counter()
+                capture_clipboard = False
+                try:
+                    with loop_timing.Phase("dispatch") as event:
+                        capture_clipboard = await self._dispatch_tool_action(
+                            turn,
+                            metadata,
+                            normalized_coords,
+                            allow_unknown,
+                            environment,
+                            cache_label,
+                            cache_action,
+                            use_cache,
+                        )
+                        event["status"] = turn.status
+                        event["observation_only"] = turn.action_type == "screenshot"
+                        event["viewport"] = turn.metadata.get("resolution")
+                except Exception as exc:
+                    turn.status = "failed"
+                    turn.error_message = str(exc)
+                    if observe_input:
+                        turn.metadata["observation"] = "dispatch_uncertain"
+                    logger.exception("Computer Use action execution failed")
+                turn.latency_ms = (time.perf_counter() - start) * 1000
+
+                selected = None
+                if turn.status == "executed":
+                    if observer and before:
+                        if turn.action_type in {"move", "move_mouse", "hover_at"}:
+                            selected = Selection(await observer.sample(), "fresh")
+                        else:
+                            selected = await observer.settle(before, point)
+                        turn.metadata["observation"] = selected.outcome
+                    elif not observer and turn.action_type != "screenshot":
+                        await self._post_action_wait()
+                    if capture_clipboard:
+                        clipboard_text = await self._maybe_read_clipboard(turn)
+                        if clipboard_text is not None:
+                            turn.metadata["clipboard_text"] = clipboard_text
+                elif observer and before:
+                    selected = Selection(await observer.sample(), "fresh")
+                if (
+                    self._automation_driver is not driver
+                    or self._active_turn is not turn
+                ):
+                    raise ComputerUseExecutionError(
+                        "Action or surface changed during dispatch"
+                    )
+                await self._record_turn_snapshot(turn, metadata, turn_index, selected)
         except Exception as exc:
-            turn.status = "failed"
-            turn.error_message = str(exc)
-            logger.exception("Computer Use action execution failed")
-        turn.latency_ms = (time.perf_counter() - start) * 1000
-        try:
-            if turn.status == "executed":
-                if turn.action_type != "screenshot":
-                    await self._post_action_wait()
-                if capture_clipboard:
-                    clipboard_text = await self._maybe_read_clipboard(turn)
-                    if clipboard_text is not None:
-                        turn.metadata["clipboard_text"] = clipboard_text
-            if self._automation_driver is not driver or self._active_turn is not turn:
-                raise ComputerUseExecutionError(
-                    "Action or surface changed during dispatch"
-                )
-            await self._record_turn_snapshot(turn, metadata, turn_index)
-        except Exception as exc:
-            # Delivery and observation are distinct. Never invite the model
-            # to repeat an input just because its evidence was unavailable.
             turn.metadata["evidence_error"] = type(exc).__name__
+            if turn.status == "pending":
+                turn.status = "failed"
             if self._active_turn is turn:
                 self._turn_frame = None
 
@@ -108,6 +201,20 @@ class ComputerUseActionMixin:
             and "evidence_error" not in turn.metadata
         ):
             result.final_artifact_frame = self._turn_frame
+            outcome = turn.metadata.get("observation")
+            if outcome in {"stale_target", "timeout", "dispatch_uncertain"}:
+                reasons = {
+                    "stale_target": turn.error_message
+                    or "Screen changed during planning.",
+                    "timeout": f"Executed {turn.action_type}. Timed out waiting for the screen to settle. Verify the last image before continuing.",
+                    "dispatch_uncertain": "Could not confirm input delivery. Stopped without retrying.",
+                }
+                self._mark_terminal_failure(
+                    result=result,
+                    code="observation_timeout" if outcome == "timeout" else outcome,
+                    reason=reasons[outcome],
+                )
+                return False
             return True
 
         executed = [
@@ -901,11 +1008,17 @@ class ComputerUseActionMixin:
         turn: ComputerToolTurn,
         metadata: dict[str, Any],
         turn_index: int,
+        selected: Selection | None = None,
     ) -> None:
         """Capture screenshot and update metadata after action execution."""
         driver = self._automation_driver
-        started = time.monotonic_ns()
-        screenshot_bytes = await loop_timing.capture(driver)
+        if selected:
+            screenshot_bytes = selected.frame.png
+            started = int(selected.frame.started * 1e9)
+            turn.metadata["frame_sequence"] = selected.frame.sequence
+        else:
+            started = time.monotonic_ns()
+            screenshot_bytes = await loop_timing.capture(driver)
         if not screenshot_bytes:
             raise ComputerUseExecutionError("Empty screenshot")
         with loop_timing.Phase("full_frame") as event:

@@ -9,6 +9,7 @@ from typing import ClassVar
 
 from haindy.core.interfaces import AutomationDriver
 from haindy.mobile.adb_client import ADBClient
+from haindy.runtime.observation import Observation
 
 _PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 _WM_SIZE_PATTERN = re.compile(r"(?P<width>\d+)\s*x\s*(?P<height>\d+)")
@@ -66,6 +67,7 @@ class MobileDriver(AutomationDriver):
         self._preferred_serial = (preferred_serial or "").strip() or None
         self._app_package: str | None = None
         self._app_activity: str | None = None
+        self.observation: Observation | None = None
         self._started = False
         self._last_screenshot_size: tuple[int, int] | None = None
         self._capturing = False
@@ -80,6 +82,9 @@ class MobileDriver(AutomationDriver):
         self._started = True
 
     async def stop(self) -> None:
+        if self.observation is not None:
+            await self.observation.close()
+            self.observation = None
         self._started = False
 
     async def configure_target(
@@ -365,6 +370,11 @@ class MobileDriver(AutomationDriver):
         self._capture_call("scroll_by_pixels", {"x": x, "y": y, "smooth": smooth})
 
     async def screenshot(self) -> bytes:
+        if self.observation:
+            return await self.observation.fresh()
+        return await self.read_frame()
+
+    async def read_frame(self) -> bytes:
         await self._ensure_ready()
         result = await self.adb.run_adb("exec-out", "screencap", "-p")
         screenshot_bytes = result.stdout
@@ -377,7 +387,8 @@ class MobileDriver(AutomationDriver):
         size = self._parse_png_size(screenshot_bytes)
         if size is not None:
             self._last_screenshot_size = size
-        self._capture_call("screenshot", {"label": "mobile"})
+        if not self.observation:
+            self._capture_call("screenshot", {"label": "mobile"})
         return screenshot_bytes
 
     async def wait(self, milliseconds: int) -> None:
@@ -413,6 +424,10 @@ class MobileDriver(AutomationDriver):
             raise RuntimeError(
                 f"Unable to parse viewport size from adb output: {output!r}"
             )
+        if self.observation and self._last_screenshot_size:
+            w, h = self._last_screenshot_size
+            if (w > h) != (resolved[0] > resolved[1]):
+                return resolved[1], resolved[0]
         return resolved
 
     async def get_page_url(self) -> str:

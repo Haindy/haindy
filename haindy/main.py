@@ -449,6 +449,7 @@ async def _run_with_timeout(
     initial_url: str | None = None,
 ) -> TestState:
     """Execute the coordinator run with a timeout guard."""
+    loop_timing.set_deadline(timeout)
     return await asyncio.wait_for(
         coordinator.execute_test_from_requirements(
             requirements=requirements,
