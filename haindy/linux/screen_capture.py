@@ -1,17 +1,27 @@
-"""Screen capture helper that shells out to ffmpeg."""
+"""Single-shot desktop capture and in-memory X11 observation."""
 
 from __future__ import annotations
 
+import asyncio
+import io
 import logging
 import os
 import shutil
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import TYPE_CHECKING
 from uuid import uuid4
+
+from PIL import Image
 
 from haindy.linux.resolution_manager import ResolutionManager
 from haindy.runtime.evidence import EvidenceManager
+from haindy.runtime.observation import MAX_PIXELS
+
+if TYPE_CHECKING:
+    from mss import MSS
 
 logger = logging.getLogger(__name__)
 
@@ -130,3 +140,57 @@ class ScreenCapture:
             )
 
         return commands
+
+
+class X11Source:
+    """Keep the grab connection on one worker for an active burst only."""
+
+    def __init__(self, legacy: ScreenCapture) -> None:
+        self.legacy = legacy
+        self._pool: ThreadPoolExecutor | None = None
+        self._grabber: MSS | None = None
+
+    def _grab(self) -> bytes:
+        from mss import MSS
+
+        # MSS caches monitor enumeration. Query the layout independently so
+        # a resize cannot turn a full-screen request into a silent crop.
+        with MSS(display=self.legacy.display) as probe:
+            monitors = probe.monitors
+            root = monitors[0]
+            size = root["width"], root["height"]
+            if (
+                size[0] * size[1] > MAX_PIXELS
+                or len(monitors) != 2
+                or size != self.legacy.resolution_manager.viewport_size()
+            ):
+                raise RuntimeError("X11 requires one unchanged full viewport")
+        if self._grabber is None:
+            self._grabber = MSS(display=self.legacy.display)
+        shot = self._grabber.grab(root)
+        with Image.frombytes("RGB", shot.size, shot.bgra, "raw", "BGRX") as image:
+            output = io.BytesIO()
+            image.save(output, format="PNG", compress_level=1)
+            return output.getvalue()
+
+    async def read(self) -> bytes:
+        if self._pool is None:
+            self._pool = ThreadPoolExecutor(
+                max_workers=1, thread_name_prefix="haindy-x11"
+            )
+        return await asyncio.get_running_loop().run_in_executor(self._pool, self._grab)
+
+    def _release(self) -> None:
+        if self._grabber is not None:
+            self._grabber.close()
+            self._grabber = None
+
+    def close(self) -> None:
+        if self._pool is not None:
+            # Even a cancelled asyncio future may have a native read in flight.
+            # Queue teardown behind it on the owning thread before dropping it.
+            pool, self._pool = self._pool, None
+            try:
+                pool.submit(self._release).result()
+            finally:
+                pool.shutdown(wait=True)

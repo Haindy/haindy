@@ -18,6 +18,7 @@ from haindy.runtime.environment import (
     normalize_runtime_environment_name,
     runtime_environment_spec,
 )
+from haindy.runtime.observation import Observation, observer_for
 
 from .common import (
     _inject_context_metadata,
@@ -66,6 +67,8 @@ class ComputerUseSupportMixin:
         "drag_and_drop",
     )
 
+    _planning_png: bytes | None = None
+    _planning_surface: tuple[Observation, str] | None = None
     _current_keyframe: VisualFrame | None
     _last_visual_frame: VisualFrame | None
     _visual_state_planner: VisualStatePlanner
@@ -210,12 +213,31 @@ class ComputerUseSupportMixin:
         """Ensure the automation_driver session is started before execution."""
         await self._automation_driver.start()
 
+    def _remember_planning_frame(self: _ComputerUseSession, png: bytes | None) -> None:
+        observer = observer_for(self._automation_driver)
+        if observer:
+            self._planning_png = png
+            # Provider continuations stay bound to the original owner.
+            if self._planning_surface is None:
+                self._planning_surface = (observer, observer.surface())
+
     def _maybe_seed_initial_keyframe(
         self: _ComputerUseSession,
         initial_screenshot: bytes | None,
     ) -> None:
         """Seed the first step keyframe from the caller-provided screenshot."""
-        if self._current_keyframe is not None or initial_screenshot is None:
+        self._remember_planning_frame(initial_screenshot)
+        if initial_screenshot is None:
+            return
+        if self._current_keyframe is not None:
+            if (
+                not self._planning_surface
+                or self._current_keyframe.image_bytes == initial_screenshot
+            ):
+                return
+            # A continuation can still refer to the prior provider frame.
+            # Do not silently reinterpret its coordinates on another layout.
+            self._planning_png = self._current_keyframe.image_bytes
             return
 
         self._current_keyframe = build_keyframe(
@@ -417,6 +439,7 @@ class ComputerUseSupportMixin:
         """Record the full-frame screenshot that the provider is about to see."""
         if screenshot_bytes is None:
             return
+        self._remember_planning_frame(screenshot_bytes)
         if self._current_keyframe is None:
             self._current_keyframe = build_keyframe(
                 screenshot_bytes,
@@ -585,6 +608,7 @@ class ComputerUseSupportMixin:
                 skip_localization=skip_localization,
             )
             event["frame_kind"] = plan.visual_frame.kind
+        self._remember_planning_frame(screenshot_bytes)
         self._current_keyframe = plan.current_keyframe
         self._last_visual_frame = plan.visual_frame
         if plan.visual_frame.kind == "keyframe":

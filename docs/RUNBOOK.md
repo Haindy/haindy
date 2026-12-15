@@ -364,8 +364,9 @@ If a Windows tool-call session fails to start, inspect
 `HAINDY_ACTIONS_COMPUTER_TOOL_STABILIZATION_WAIT_MS` defaults to 2000.
 Existing overrides, including zero and the older example's 1000, are unchanged.
 A screenshot-only request skips stabilization. An explicit wait still runs.
-Test startup has its own delay. Replay retains a minimum 2000 ms delay after
-input and can wait again on a verifier's request.
+By default test startup has its own delay and cached replay waits at least
+2000 ms after input. In both modes the verifier can request additional time.
+Replay stops if the driver cannot confirm delivery.
 
 `HAINDY_OPENAI_CU_INITIAL_SCREENSHOT=true` (settings file
 `computer_use.openai_initial_screenshot`) uploads the available full PNG at
@@ -395,6 +396,51 @@ A task-only request can have a local capture but zero uploaded images.
   the action. Inspect the current screen before considering another input.
 - No additional screenshots are retained for timing. Existing session and
   model logs can still contain private data. Share only aggregate measurements.
+
+### Local observation
+
+Start a new session or batch with `HAINDY_CU_LOCAL_OBSERVATION=true`
+(settings file `computer_use.local_observation`, default false).
+`HAINDY_CU_OBSERVATION_TIMEOUT_MS` (`computer_use.observation_timeout_ms`)
+sets a per-input budget of 250–10000 ms, default 5000. The remaining
+command budget can shorten it, reserving 100 ms for completion. Allow
+extra time for preflight, encoding and native worker cleanup.
+
+| Surface | Capture with local observation requested | Limits and fallback |
+| --- | --- | --- |
+| Linux/X11 | One MSS grab connection per active burst, with a separate layout probe per frame | Requires one screen matching the viewport. Other layouts keep single capture at startup. A resize during use stops capture. |
+| Android | On demand via `adb exec-out screencap -p` | Check the device serial and reconcile orientation with the latest PNG. Transport can dominate the budget. |
+| iOS | On demand via [idb screenshot](https://github.com/facebook/idb/blob/main/idb/cli/commands/screenshot.py) with `-` for stdout | Requires PNG output. Invalidate cached point dimensions after rotation. File-based capture remains available if probing fails. Only simulated tests ran. |
+| macOS | Existing single-shot MSS with file retention | Reopens for each grab. Retina pixel to logical point mapping and reuse need live verification. |
+| Windows | Existing single-shot MSS with file retention | Reopens for each grab. First-monitor selection and mixed DPI scaling need live verification. |
+
+A failed startup probe logs `Local observation unavailable, using fixed waits`
+with the exception type. HAINDY then uses the existing capture path. Once
+enabled, the observer replaces fixed stabilization, test startup sleep and
+the replay minimum. It preserves explicit waits. Pointer moves request a
+fresh frame immediately. A screenshot or status check cannot take a frame
+away from the active input.
+
+- The `revalidate` timing event compares the planning image with a new full
+  screenshot. It checks coarse layout plus a 97 × 97 pixel region around
+  a known target at native resolution. A significant change stops the
+  queued input. Inspect the new screen and plan again. This can stop a
+  legitimate sequence such as typing followed by Save.
+- The `observe` event records probes and outcome. A change followed by at
+  least 400 ms of quiet is `stable`. A still screen through the budget is
+  `unchanged`. Continued motion yields `timeout`. A stalled loader can look
+  stable, a caret near the target can delay selection and a tiny distant
+  change can go undetected. Use expected-result validation for a verdict.
+- At most 50 desktop or 12 mobile post-input probes run per burst. The
+  history holds three PNGs, each limited to 16,777,216 pixels and 64 MiB
+  encoded. Decoding and comparison require additional working memory.
+  There is room for one waiting reader. The sampler writes no intermediate
+  images, sends no stream and releases its worker and history between bursts.
+  Normal selected evidence and provider logging policies still apply.
+- A disconnected target, missing post-input frame or uncertain delivery
+  stops the operation. Check the device before attempting another action.
+  To roll back, set `HAINDY_CU_LOCAL_OBSERVATION=false` and start a new
+  session or batch. See [measurements and reproduction](research/LOCAL_OBSERVATION.md).
 
 ### Reproduce the offline comparison
 
@@ -432,5 +478,6 @@ screen, B the changed screen. A is expected for a no-op and failed save.
 Only matched correct successes contribute to latency percentiles. All attempts
 contribute to input errors, requests, image load and correctness. Peak memory
 covers traced Python allocations. Disk usage counts temporary fixture output.
-The screen-change-during-planning case is a known miss until local observation
-can detect a moved target. There is no continuous or idle sampling.
+The planning-change fixture requires completing the click on the moved
+target. Stopping safely still counts as incomplete. See the [local observation
+comparison](research/LOCAL_OBSERVATION.md) for the extended fixture.

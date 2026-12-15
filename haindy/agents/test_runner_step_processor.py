@@ -21,6 +21,7 @@ from haindy.runtime.execution_replay_service import (
     ExecutionReplayService,
     ReplayExecutionRequest,
 )
+from haindy.runtime.observation import observer_for
 
 logger = get_logger(__name__)
 
@@ -279,7 +280,7 @@ class TestRunnerStepProcessor:
                             }
                         )
 
-                        if step_result.evidence_failed:
+                        if step_result.observation_stopped:
                             forced_blocker_reason = action_result["error"]
                             break
                         if forced_blocker_reason is None:
@@ -336,7 +337,9 @@ class TestRunnerStepProcessor:
                         screenshot_after = latest_after
                         step_result.screenshot_after = latest_after_path
                     else:
-                        if runner.automation_driver:
+                        if runner.automation_driver and not observer_for(
+                            runner.automation_driver
+                        ):
                             with loop_timing.Phase("after_wait", requested_ms=1000):
                                 await asyncio.sleep(1)
                         after_capture = (
@@ -472,7 +475,7 @@ class TestRunnerStepProcessor:
 
                 if (
                     verification["verdict"] == "PASS"
-                    or step_result.evidence_failed
+                    or step_result.observation_stopped
                     or not plan_cache_hit
                     or attempt >= 2
                 ):
@@ -796,6 +799,14 @@ class TestRunnerStepProcessor:
                 return None, None
             return capture.screenshot_bytes, capture.screenshot_path
 
+        def _save_selected(png: bytes) -> str:
+            name = f"tc{test_case.test_id}_step{step.step_number}_after"
+            path = str(runner._artifacts.save_screenshot(png, name))
+            runner._artifacts.update_latest_snapshot(
+                png, path, f"step_{step.step_number}_after"
+            )
+            return path
+
         replay_result = await runner._replay_service.try_execution_replay(
             ReplayExecutionRequest(
                 step=step,
@@ -811,6 +822,7 @@ class TestRunnerStepProcessor:
                 plan_cache_key=runner._plan_cache_key(step, test_case),
                 plan_fingerprint=runner._plan_fingerprint(),
                 capture_replay_screenshot=_capture_replay_screenshot,
+                save_selected=_save_selected,
                 verify_expected_outcome=runner._verify_expected_outcome,
                 coerce_model_bool=runner._coerce_model_bool,
                 trace=runner._trace,
@@ -824,7 +836,7 @@ class TestRunnerStepProcessor:
         runner._current_step_actions.append(replay_result.action_record)
         step_result.actions_performed = replay_result.actions_performed
         runner._current_step_data["verification_mode"] = (
-            "runner_short_circuit" if step_result.evidence_failed else "ai"
+            "runner_short_circuit" if step_result.observation_stopped else "ai"
         )
         runner._current_step_data["replay_validation_wait_spent_ms"] = (
             replay_result.replay_validation_wait_spent_ms

@@ -54,6 +54,9 @@ CASES = [
     ("batch", "failed-save", "openai"),
     ("batch", "toggle", "openai"),
     ("replay", "delayed-navigation", "openai"),
+    ("act", "late-load", "openai"),
+    ("replay", "cold", "openai"),
+    ("replay", "warm", "openai"),
 ]
 CLICK = {"type": "click", "x": 512, "y": 384}
 
@@ -127,6 +130,8 @@ async def exercise(
     session_settings,
     mock_browser,
     mock_client,
+    *,
+    adaptive: bool = False,
 ):
     """Run through the daemon or runner with deterministic model and driver edges."""
     monkeypatch.setenv("HAINDY_HOME", str(tmp_path))
@@ -172,6 +177,8 @@ async def exercise(
         if scenario in {"modal", "delayed-navigation"}:
             state = transient
             due = clock + (350 if scenario == "modal" else 3500)
+        elif scenario == "late-load":
+            due = clock + 3500
         elif scenario not in {"no-op", "failed-save"}:
             state = after
 
@@ -190,6 +197,13 @@ async def exercise(
 
     async def sleep(seconds):
         await wait(round(seconds * 1000))
+
+    if adaptive:
+        from haindy.runtime.observation import Observation
+
+        mock_browser.observation = Observation(
+            capture, surface=lambda: "offline", clock=lambda: clock / 1000, sleep=sleep
+        )
 
     mock_browser.click.side_effect = click
     mock_browser.type_text.side_effect = type_text
@@ -317,7 +331,9 @@ async def exercise(
         agent.validate_step_with_session = AsyncMock(side_effect=reflect)
         if mode == "replay":
             runner._execution_replay_cache.lookup = Mock(
-                return_value=SimpleNamespace(actions=[CLICK])
+                return_value=None
+                if scenario == "cold"
+                else SimpleNamespace(actions=[CLICK])
             )
         runtime.test_runner = runner
         runtime.test_planner = SimpleNamespace(
@@ -429,6 +445,8 @@ async def exercise(
         "model": session._model,
         "status": status,
         "correct": bool(valid),
+        "adaptive": adaptive,
+        "observation": turns[-1].metadata.get("observation") if turns else None,
         "image": "A"
         if actual == before
         else "B"
@@ -482,6 +500,7 @@ async def test_measure_loop(
         session_settings,
         mock_browser,
         mock_client,
+        adaptive=os.environ.get("HAINDY_BENCH_OBSERVE") == "1",
     )
     with Path(os.environ["HAINDY_BENCH_OUTPUT"]).open("a") as out:
         print(json.dumps({"repeat": repeat, **row}), file=out)

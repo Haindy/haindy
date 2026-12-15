@@ -17,6 +17,7 @@ from haindy.core.interfaces import AutomationDriver
 from haindy.linux.resolution_manager import ResolutionManager
 from haindy.linux.screen_capture import ScreenCapture
 from haindy.linux.virtual_input import VirtualInput
+from haindy.runtime.observation import Observation
 
 logger = logging.getLogger(__name__)
 
@@ -195,6 +196,7 @@ class DesktopDriver(AutomationDriver):
         self.keyboard_key_delay_ms = keyboard_key_delay_ms
         self.coordinate_cache = CoordinateCache(cache_path)
         self.virtual_input: VirtualInput | None = None
+        self.observation: Observation | None = None
         self._started = False
         self._clipboard_timeout_seconds = max(float(clipboard_timeout_seconds), 0.5)
         self._clipboard_hold_seconds = max(float(clipboard_hold_seconds), 0.5)
@@ -230,6 +232,9 @@ class DesktopDriver(AutomationDriver):
 
     async def stop(self) -> None:
         """Restore resolution if changed."""
+        if self.observation is not None:
+            await self.observation.close()
+            self.observation = None
         if not self._started and self.virtual_input is None:
             return
         await self._cleanup_clipboard_owner()
@@ -360,6 +365,8 @@ class DesktopDriver(AutomationDriver):
         self._capture_call("scroll_by_pixels", {"x": x, "y": y, "smooth": smooth})
 
     async def screenshot(self) -> bytes:
+        if self.observation:
+            return await self.observation.fresh()
         bytes_, _ = await self._capture("desktop")
         self._capture_call("screenshot", {"label": "desktop"})
         return bytes_

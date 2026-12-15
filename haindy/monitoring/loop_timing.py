@@ -21,6 +21,7 @@ class _Timeline:
     session_id: str | None
     run_id: str | None
     start: float
+    deadline: float | None = None
     model_turn_id: str | None = None
     action_id: str | None = None
     capture_id: str | None = None
@@ -60,6 +61,20 @@ def bind_run(run_id: str) -> None:
     timeline = _current.get()
     if timeline:
         timeline.run_id = run_id
+
+
+def set_deadline(seconds: float) -> None:
+    timeline = _current.get()
+    if timeline:
+        timeline.deadline = time.monotonic() + seconds
+
+
+def remaining(limit: float) -> float:
+    """Reserve time to persist the selected evidence before outer cancellation."""
+    timeline = _current.get()
+    if timeline and timeline.deadline is not None:
+        return max(0.0, min(limit, timeline.deadline - time.monotonic() - 0.1))
+    return limit
 
 
 def begin_turn() -> None:

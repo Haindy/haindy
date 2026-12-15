@@ -46,7 +46,7 @@ dependencies = [
     "evdev>=1.9.3; sys_platform == 'linux'",
     "fb-idb>=1.6.2; sys_platform == 'darwin'",
     "pynput>=1.8.2; sys_platform == 'darwin' or sys_platform == 'win32'",
-    "mss>=10.2.0; sys_platform == 'darwin' or sys_platform == 'win32'",
+    "mss>=10.2.0; sys_platform == 'linux' or sys_platform == 'darwin' or sys_platform == 'win32'",
     "keyring>=25.7.0",
     "httpx>=0.28.1,<1.0.0",
     "websockets>=16.1.1,<17.0",

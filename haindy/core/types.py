@@ -514,10 +514,20 @@ class StepResult(BaseModel):
     )
 
     @property
+    def observation_stopped(self) -> bool:
+        """Prevent automatic retries after unsafe or uncertain delivery."""
+        return self.evidence_failed or any(
+            action.get("terminal_failure_code")
+            in {"stale_target", "observation_timeout", "dispatch_uncertain"}
+            for action in self.actions_performed
+        )
+
+    @property
     def evidence_failed(self) -> bool:
         """A missing after-image must never fall back to pre-input evidence."""
         return any(
             action.get("terminal_failure_code") == "post_action_evidence_failed"
+            or action.get("evidence_missing") is True
             for action in self.actions_performed
         )
 

@@ -239,6 +239,8 @@ class ComputerUseSession(
             ),
             patch_margin_ratio=getattr(self._settings, "cu_patch_margin_ratio", 0.12),
         )
+        self._planning_png = None
+        self._planning_surface = None
         self._active_turn = None
         self._turn_frame = None
         self._current_keyframe = None
@@ -283,6 +285,8 @@ class ComputerUseSession(
         self._allowed_actions = None
         self._pending_context_menu_selection = False
         self._last_pointer_position = None
+        self._planning_png = None
+        self._planning_surface = None
         self._active_turn = None
         self._turn_frame = None
         self._current_keyframe = None
@@ -302,6 +306,8 @@ class ComputerUseSession(
         self._allowed_actions = None
         self._pending_context_menu_selection = False
         self._last_pointer_position = None
+        self._planning_png = None
+        self._planning_surface = None
         self._active_turn = None
         self._turn_frame = None
         self._current_keyframe = None

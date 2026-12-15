@@ -268,13 +268,15 @@ class ToolCallSessionRuntime:
     async def stop(self) -> None:
         """Stop the underlying controller and persist final metadata."""
 
-        await self.cancel_background_task()
-        self.metadata.status = "closed"
-        self.metadata.closed_at = _utc_now().isoformat()
-        self.metadata.pid = None
-        save_session_metadata(self.metadata)
-        if self.controller is not None:
-            await self.controller.stop()
+        try:
+            await self.cancel_background_task()
+            self.metadata.status = "closed"
+            self.metadata.closed_at = _utc_now().isoformat()
+            self.metadata.pid = None
+            save_session_metadata(self.metadata)
+        finally:
+            if self.controller is not None:
+                await self.controller.stop()
 
     async def cancel_background_task(self) -> None:
         """Cancel any active background task and wait for it to unwind."""
@@ -298,6 +300,11 @@ class ToolCallSessionRuntime:
         }:
             return await self._handle_request(request)
         with loop_timing.Command(request.command, session_id=self.session_id):
+            timeout = request.options.get("timeout_seconds")
+            if timeout:
+                loop_timing.set_deadline(float(timeout))
+            elif request.command == "act":
+                loop_timing.set_deadline(300)
             envelope = await self._handle_request(request)
             loop_timing.finish(
                 envelope.status.value,
@@ -438,6 +445,12 @@ class ToolCallSessionRuntime:
             or (result.ai_analysis.actual_outcome if result.ai_analysis else None)
             or "Action completed."
         )
+        if (
+            result.overall_success
+            and result.computer_actions
+            and result.computer_actions[-1].metadata.get("observation") == "unchanged"
+        ):
+            response_text = "Input executed. No relevant screen change was observed before the deadline. The outcome remains unverified."
         return make_envelope(
             session_id=self.session_id,
             command="act",
@@ -709,6 +722,7 @@ class ToolCallSessionRuntime:
         max_steps: int,
         timeout_seconds: int,
     ) -> None:
+        loop_timing.set_deadline(timeout_seconds)
         if state.run_id:
             self._activate_background_context(state.run_id)
         try:
@@ -941,6 +955,17 @@ class ToolCallSessionRuntime:
             )
             if screenshot_path:
                 state.screenshot_path = screenshot_path
+            if result.terminal_failure_code in {
+                "observation_timeout",
+                "dispatch_uncertain",
+            }:
+                state.status = ExploreTaskStatus.ERROR
+                state.exit_reason = self._action_failure_reason(result)
+                state.current_focus = None
+                state.response = (
+                    result.terminal_failure_reason or "Input outcome uncertain."
+                )
+                return
 
             last_action_summary = self._describe_action_result(
                 result,
@@ -1456,7 +1481,11 @@ class ToolCallSessionRuntime:
             )
         ).lower()
 
-        if code == "post_action_evidence_failed":
+        if code == "observation_timeout":
+            return ExitReason.TIMEOUT
+        if code == "stale_target":
+            return ExitReason.ELEMENT_NOT_FOUND
+        if code in {"post_action_evidence_failed", "dispatch_uncertain"}:
             return ExitReason.DEVICE_ERROR
         if code in {"max_turns_exceeded", "loop_detected"}:
             return ExitReason.MAX_ACTIONS_REACHED

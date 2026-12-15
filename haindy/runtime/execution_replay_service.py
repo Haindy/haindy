@@ -10,7 +10,7 @@ from typing import Any
 from uuid import uuid4
 
 from haindy.core.coordinate_cache import CoordinateCache
-from haindy.core.driver_actions import replay_driver_actions
+from haindy.core.driver_actions import normalize_driver_actions, replay_driver_actions
 from haindy.core.types import StepResult, TestCase, TestStatus, TestStep
 from haindy.monitoring import loop_timing
 from haindy.monitoring.logger import get_logger
@@ -22,6 +22,7 @@ from haindy.runtime.execution_replay_cache import (
     ExecutionReplayCache,
     ExecutionReplayCacheKey,
 )
+from haindy.runtime.observation import Observation, Selection, observer_for
 
 REPLAY_CACHED_ACTION_MIN_STABILIZATION_WAIT_MS = 2000
 REPLAY_VALIDATION_ONLY_ACTION_TYPES: frozenset[str] = frozenset(
@@ -54,6 +55,7 @@ class ReplayExecutionRequest:
     capture_replay_screenshot: CaptureReplayScreenshot
     verify_expected_outcome: VerifyReplayOutcome
     coerce_model_bool: CoerceModelBool
+    save_selected: Callable[[bytes], str]
     trace: Any = None
 
 
@@ -145,6 +147,8 @@ class ExecutionReplayService:
         return self.automation_driver is not None
 
     def replay_stabilization_wait_ms(self) -> int:
+        if observer_for(self.automation_driver):
+            return 0
         configured = int(
             getattr(self.settings, "actions_computer_tool_stabilization_wait_ms", 0)
         )
@@ -203,6 +207,43 @@ class ExecutionReplayService:
     ) -> None:
         self.execution_replay_cache.store(key, actions)
 
+    async def _observed_replay(
+        self, owner: Observation, actions: list[dict[str, Any]], planned: bytes | None
+    ) -> tuple[Selection | None, str | None, int]:
+        """Never re-enter live execution after a possibly delivered input."""
+        selected = None
+        confirmed = 0
+        failure = "post_action_evidence_failed"
+        try:
+            async with owner:
+                for action in normalize_driver_actions(actions):
+                    point = None
+                    if action["type"] in {"click", "move"}:
+                        point = (action["x"], action["y"])
+                    elif action["type"] == "drag":
+                        point = (action["start_x"], action["start_y"])
+                    before, stale = await owner.preflight(planned, point)
+                    if stale:
+                        return Selection(before, "fresh"), "stale_target", confirmed
+                    failure = "dispatch_uncertain"
+                    await replay_driver_actions(
+                        self.automation_driver,
+                        [action],
+                        stabilization_wait_ms=0,
+                        action_timeout_seconds=self.settings.actions_computer_tool_action_timeout_seconds,
+                    )
+                    confirmed += 1
+                    failure = "post_action_evidence_failed"
+                    if action["type"] in {"wait", "move"}:
+                        selected = Selection(await owner.sample(), "fresh")
+                    else:
+                        selected = await owner.settle(before, point)
+                    if selected.outcome == "timeout":
+                        return selected, "observation_timeout", confirmed
+        except Exception:
+            return None, failure, confirmed
+        return selected, None, confirmed
+
     async def try_execution_replay(
         self,
         request: ReplayExecutionRequest,
@@ -243,34 +284,46 @@ class ExecutionReplayService:
                 }
             )
 
-        try:
-            await replay_driver_actions(
-                driver,
-                entry.actions,
-                stabilization_wait_ms=self.replay_stabilization_wait_ms(),
-                action_timeout_seconds=max(
-                    self.settings.actions_computer_tool_action_timeout_seconds,
-                    0.5,
-                ),
+        observer = observer_for(driver)
+        selected = None
+        stopped = None
+        confirmed = 0
+        if observer:
+            selected, stopped, confirmed = await self._observed_replay(
+                observer, entry.actions, request.screenshot_before
             )
-        except Exception as exc:
-            logger.warning(
-                "TestRunner: execution replay failed; invalidating cache",
-                extra={"step": key.step, "error": str(exc)},
-            )
-            self._invalidate_replay_entry(
-                key=key,
-                trace=request.trace,
-                reason="action_error",
-                error=str(exc),
-            )
-            self._record_replay_fallback(key, trace=request.trace)
-            return None
+        else:
+            try:
+                await replay_driver_actions(
+                    driver,
+                    entry.actions,
+                    stabilization_wait_ms=self.replay_stabilization_wait_ms(),
+                    action_timeout_seconds=max(
+                        self.settings.actions_computer_tool_action_timeout_seconds,
+                        0.5,
+                    ),
+                )
+                confirmed = len(entry.actions)
+            except Exception as exc:
+                logger.warning(
+                    "TestRunner: execution replay failed; invalidating cache",
+                    extra={"step": key.step, "error": str(exc)},
+                )
+                self._invalidate_replay_entry(
+                    key=key,
+                    trace=request.trace,
+                    reason="action_error",
+                    error=str(exc),
+                )
+                # Even the fixed-wait path can lose its transport after the
+                # device accepted input. Do not retry an uncertain dispatch.
+                stopped = "dispatch_uncertain"
 
+        completed = entry.actions[:confirmed]
         replay_result = {
             "success": True,
-            "outcome": f"Replayed {len(entry.actions)} cached driver action(s).",
-            "driver_actions": entry.actions,
+            "outcome": f"Replayed {confirmed} cached driver action(s).",
+            "driver_actions": completed,
         }
         replay_action_record: dict[str, Any] = {
             "action_id": f"execution_replay_{uuid4()}",
@@ -293,9 +346,14 @@ class ExecutionReplayService:
 
         screenshot_after = None
         screenshot_path = None
-        screenshot_after, screenshot_path = await request.capture_replay_screenshot(
-            "after"
-        )
+        if selected:
+            screenshot_after = selected.frame.png
+            screenshot_path = request.save_selected(screenshot_after)
+            replay_action_record["observation"] = selected.outcome
+        elif not observer and not stopped:
+            screenshot_after, screenshot_path = await request.capture_replay_screenshot(
+                "after"
+            )
         if screenshot_path:
             request.step_result.screenshot_after = screenshot_path
             replay_action_record["screenshots"]["after"] = screenshot_path
@@ -317,7 +375,7 @@ class ExecutionReplayService:
                 "action_type": "execution_replay",
                 "outcome": replay_result["outcome"],
                 "confidence": 1.0,
-                "driver_actions": entry.actions,
+                "driver_actions": completed,
             }
         ]
 
@@ -326,16 +384,27 @@ class ExecutionReplayService:
         replay_wait_budget_ms = REPLAY_VALIDATION_MODEL_WAIT_BUDGET_MS
 
         while True:
-            if not screenshot_after or not screenshot_path:
-                reason = "Executed cached input. Could not capture the current screen to verify the result. Stopped without retrying."
+            if stopped or not screenshot_after or not screenshot_path:
+                reason = {
+                    "stale_target": "The screen changed. Stopped before sending queued cached input.",
+                    "dispatch_uncertain": "Could not confirm cached input delivery. Stopped without retrying.",
+                    "observation_timeout": "Executed cached input. The screen did not settle before the deadline.",
+                }.get(
+                    stopped or "",
+                    "Could not capture the screen to verify cached input. Stopped without retrying.",
+                )
+                replay_result.update(success=False, outcome=reason)
                 replay_actions_performed[0].update(
                     success=False,
-                    terminal_failure_code="post_action_evidence_failed",
+                    outcome=reason,
+                    terminal_failure_code=stopped or "post_action_evidence_failed",
                     error=reason,
                     confidence=0.0,
                 )
-                request.step_result.screenshot_after = None
-                replay_action_record["screenshots"].pop("after", None)
+                if not screenshot_after or not screenshot_path:
+                    replay_actions_performed[0]["evidence_missing"] = True
+                    request.step_result.screenshot_after = None
+                    replay_action_record["screenshots"].pop("after", None)
                 verification: dict[str, Any] = {
                     "verdict": "FAIL",
                     "actual_result": reason,
@@ -421,7 +490,7 @@ class ExecutionReplayService:
 
         if (
             verification.get("verdict") == "FAIL"
-            and not request.step_result.evidence_failed
+            and not request.step_result.observation_stopped
         ):
             logger.info(
                 "Execution replay validation failed; invalidating cache",
@@ -432,6 +501,18 @@ class ExecutionReplayService:
                     "replay_wait_cycles": replay_wait_cycles,
                 },
             )
+            if observer:
+                self._invalidate_replay_entry(
+                    key=key, trace=request.trace, reason="validation_failed"
+                )
+                return ReplayExecutionResult(
+                    action_record=replay_action_record,
+                    actions_performed=replay_actions_performed,
+                    verification=verification,
+                    replay_validation_wait_spent_ms=replay_wait_spent_ms,
+                    replay_validation_wait_cycles=replay_wait_cycles,
+                    replay_validation_wait_budget_remaining_ms=replay_wait_budget_ms,
+                )
             fallback_screenshot_bytes = None
             fallback_screenshot_path = None
             (

@@ -174,6 +174,29 @@ background work through terminal state. Nested intervals overlap. Omit screen
 contents, instruction text and credentials from timing records. Unknown costs
 and unobserved application response times remain unknown.
 
+#### Local observation
+
+One driver owns the observation policy for its session or batch. The opt-in
+path serializes each capture burst from preflight through dispatch to the
+selected full PNG. Independent screenshot commands wait their turn. Status
+polls read published evidence. A burst keeps at most three timestamped
+frames from one target and geometry, with no producer running while idle.
+A session change, resize or shutdown invalidates outstanding work.
+
+Compare a fresh preflight with the full image used for planning. Reject
+obsolete input on a material change, including a changed target inside a
+provider patch. Discard remaining queued coordinates when the layout
+changes. After dispatch, wait for a relevant change and a quiet interval,
+or exhaust the smaller of the observation and command budgets. Report
+stable, unchanged, timeout or capture failure separately from the semantic
+verdict. Only the selected image enters evidence or model feedback.
+Preserve explicit waits. Never redispatch after uncertain delivery.
+
+Use a persistent X11 capture connection within a burst on a supported
+single display, and spaced on-demand PNG reads for mobile. Other desktop
+combinations keep single capture and the configured delay. Turning local
+observation off restores the original behavior for new sessions.
+
 #### Safety & Observation Modes
 - **Execute Mode** – Used for interaction steps. All stateful actions are permitted unless blocked by domain policy. The agent injects reminders that the model must perform the action without pausing for approval.
 - **Observe-Only Mode** – Applied automatically to assertion steps. Only passive actions (`screenshot`, `wait`, `scroll`) are allowed; any attempt to click or type is rejected and logged as policy violations.
