@@ -57,6 +57,8 @@ CASES = [
     ("act", "late-load", "openai"),
     ("replay", "cold", "openai"),
     ("replay", "warm", "openai"),
+    ("act", "press-tab", "openai"),
+    ("act", "scroll-down", "openai"),
 ]
 CLICK = {"type": "click", "x": 512, "y": 384}
 
@@ -92,6 +94,10 @@ def transcript(provider, scenario):
             DummyResponse({"id": "a2", "content": [{"type": "text", "text": "Done"}]}),
         ]
     actions = [CLICK]
+    if scenario == "press-tab":
+        actions = [{"type": "keypress", "keys": ["tab"]}]
+    if scenario == "scroll-down":
+        actions = [{"type": "scroll", "direction": "down", "magnitude_in_pixels": 120}]
     if scenario == "text-save":
         actions.insert(0, {"type": "type", "text": "sample"})
     turns = [
@@ -132,6 +138,8 @@ async def exercise(
     mock_client,
     *,
     adaptive: bool = False,
+    local: bool = False,
+    secret_key: bool = False,
 ):
     """Run through the daemon or runner with deterministic model and driver edges."""
     monkeypatch.setenv("HAINDY_HOME", str(tmp_path))
@@ -142,6 +150,8 @@ async def exercise(
     runtime = ToolCallSessionRuntime(
         session_id="offline", backend="desktop", idle_timeout_seconds=60
     )
+    if secret_key:
+        runtime.variables.set("KEY", "tab", secret=True)
     runtime.metadata.status = "ready"
     runtime.metadata.latest_screenshot_path = "stale.png" if mode == "act" else None
     runtime.controller = SimpleNamespace(driver=mock_browser)
@@ -205,6 +215,17 @@ async def exercise(
             capture, surface=lambda: "offline", clock=lambda: clock / 1000, sleep=sleep
         )
 
+    async def navigate(*args, **kwargs):
+        nonlocal state
+        inputs.append(tuple(args))
+        input_times.append(time.perf_counter())
+        state = after
+
+    mock_browser.press_key.side_effect = navigate
+    mock_browser.scroll.side_effect = navigate
+    mock_browser.input_focus = Mock(return_value=(123,))
+    session_settings.cu_local_primitives = local
+    session_settings.cu_local_observation = adaptive
     mock_browser.click.side_effect = click
     mock_browser.type_text.side_effect = type_text
     mock_browser.wait.side_effect = wait
@@ -360,7 +381,13 @@ async def exercise(
             path = final.test_report.test_cases[0].step_results[0].screenshot_after
         else:
             envelope = await runtime.handle_request(
-                ToolCallRequest(command=mode, instruction="Click toggle")
+                ToolCallRequest(
+                    command=mode,
+                    instruction={
+                        "press-tab": "press {{KEY}}" if secret_key else "press tab",
+                        "scroll-down": "scroll down 120 pixels",
+                    }.get(scenario, "Click toggle"),
+                )
             )
             if mode != "act":
                 task = runtime._background_task
@@ -390,6 +417,10 @@ async def exercise(
     if provider == "google":
         target = (513, 384)  # 500/999 in the full viewport
     planned = [("click", *target)]
+    if scenario == "press-tab":
+        planned = [("Tab",)]
+    if scenario == "scroll-down":
+        planned = [("down", 120)]
     if scenario == "text-save":
         planned.insert(0, ("type", "sample"))
     if scenario in {"cancel", "disconnect", "capture-failure"}:
@@ -446,6 +477,7 @@ async def exercise(
         "status": status,
         "correct": bool(valid),
         "adaptive": adaptive,
+        "route": turns[-1].metadata.get("route", "model") if turns else None,
         "observation": turns[-1].metadata.get("observation") if turns else None,
         "image": "A"
         if actual == before
@@ -501,6 +533,7 @@ async def test_measure_loop(
         mock_browser,
         mock_client,
         adaptive=os.environ.get("HAINDY_BENCH_OBSERVE") == "1",
+        local=os.environ.get("HAINDY_BENCH_LOCAL") == "1",
     )
     with Path(os.environ["HAINDY_BENCH_OUTPUT"]).open("a") as out:
         print(json.dumps({"repeat": repeat, **row}), file=out)

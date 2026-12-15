@@ -16,6 +16,10 @@ from haindy.monitoring import loop_timing
 logger = logging.getLogger("haindy.agents.computer_use.transport")
 
 
+class ResponseStreamError(RuntimeError):
+    """The request may have been accepted. Never silently submit it again."""
+
+
 class ComputerUseTransport(Protocol):
     """Minimal transport interface for Computer Use request/response cycles."""
 
@@ -44,7 +48,12 @@ class OpenAIResponsesWebSocketTransport:
 
     _MAX_OPEN_TIMEOUT_SECONDS = 10.0
     _RESPONSE_DONE_EVENTS = {"response.done", "response.completed"}
-    _ERROR_EVENTS = {"error", "response.failed"}
+    _ERROR_EVENTS = {
+        "error",
+        "response.failed",
+        "response.incomplete",
+        "response.cancelled",
+    }
 
     def __init__(
         self,
@@ -64,36 +73,37 @@ class OpenAIResponsesWebSocketTransport:
                 for key, value in payload.items()
                 if key not in {"stream", "background"}
             }
-            attempts = (
-                {"type": "response.create", "response": normalized_payload},
-                {"type": "response.create", **normalized_payload},
-            )
-            # Establish the initial socket once so a stalled handshake reaches the
-            # caller's HTTP fallback without repeating the same connection attempt.
-            await self._ensure_socket()
-            last_error: Exception | None = None
-            for index, event in enumerate(attempts, start=1):
-                try:
-                    with loop_timing.Phase("websocket_exchange", attempt=index):
-                        socket = await self._ensure_socket()
-                        await socket.send(json.dumps(event))
-                        return await self._read_response(socket)
-                except Exception as exc:
-                    last_error = exc
-                    await self.close()
-            if last_error is not None:
-                raise last_error
-            raise RuntimeError("OpenAI WebSocket transport failed without an error")
+            # HTTP fallback is safe only while establishing the connection.
+            reused = self._socket is not None
+            socket = await self._ensure_socket()
+            try:
+                async with asyncio.timeout(self._timeout_seconds):
+                    with loop_timing.Phase(
+                        "websocket_exchange", reused=reused
+                    ) as timing:
+                        await socket.send(
+                            json.dumps(
+                                {**normalized_payload, "type": "response.create"}
+                            )
+                        )
+                        return await self._read_response(socket, timing)
+            except asyncio.CancelledError:
+                await self.close()
+                raise
+            except Exception as exc:
+                await self.close()
+                raise ResponseStreamError(
+                    "OpenAI response stream did not complete"
+                ) from exc
 
     async def close(self) -> None:
         if self._socket is None:
             return
+        socket, self._socket = self._socket, None
         try:
-            await self._socket.close()
+            await socket.close()
         except Exception:
             logger.debug("Failed to close OpenAI CU websocket transport", exc_info=True)
-        finally:
-            self._socket = None
 
     async def _ensure_socket(self) -> websockets.ClientConnection:
         if self._socket is not None:
@@ -118,27 +128,52 @@ class OpenAIResponsesWebSocketTransport:
         )
         return self._socket
 
-    async def _read_response(self, socket: websockets.ClientConnection) -> Any:
+    async def _read_response(
+        self, socket: websockets.ClientConnection, timing: dict[str, Any]
+    ) -> dict[str, Any]:
+        # Stage an ordered call manifest from complete items. Deltas cannot
+        # supply actions. Authorize only after matching the terminal response.
+        response_id = None
+        prepared: dict[str, Any] = {}
         while True:
-            raw_message = await asyncio.wait_for(
-                socket.recv(),
-                timeout=self._timeout_seconds,
-            )
-            event = json.loads(raw_message)
-            event_type = str(event.get("type") or "").strip()
-            if not event_type:
-                continue
-
-            if event_type in self._RESPONSE_DONE_EVENTS:
-                if "response" in event:
-                    return event["response"]
-                return event
-
-            if event_type in self._ERROR_EVENTS:
-                error_payload = event.get("error") or event
-                raise RuntimeError(
-                    f"OpenAI Responses WebSocket error: {json.dumps(error_payload)}"
-                )
+            event = json.loads(await socket.recv())
+            kind = event.get("type")
+            if kind in self._ERROR_EVENTS:
+                raise ResponseStreamError("Unsuccessful Responses event")
+            if kind == "response.created":
+                if response_id is not None:
+                    raise ResponseStreamError("Overlapping Responses streams")
+                response_id = event["response"]["id"]
+            elif kind == "response.output_item.done":
+                item = event["item"]
+                if item.get("type") == "computer_call":
+                    call_id = item["call_id"]
+                    if (
+                        not call_id
+                        or call_id in prepared
+                        or item.get("status") != "completed"
+                    ):
+                        raise ResponseStreamError("Invalid completed item")
+                    prepared[call_id] = item
+                    timing["prepared_calls"] = len(prepared)
+            elif kind in self._RESPONSE_DONE_EVENTS:
+                response: dict[str, Any] = event["response"]
+                if (
+                    not response_id
+                    or response.get("id") != response_id
+                    or response.get("status") != "completed"
+                ):
+                    raise ResponseStreamError("Stale or incomplete response")
+                calls = [
+                    item
+                    for item in response["output"]
+                    if item.get("type") == "computer_call"
+                ]
+                if prepared and calls != list(prepared.values()):
+                    raise ResponseStreamError(
+                        "Computer calls changed before completion"
+                    )
+                return response
 
     @staticmethod
     def _to_websocket_url(base_url: str) -> str:

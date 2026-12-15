@@ -442,6 +442,59 @@ away from the active input.
   To roll back, set `HAINDY_CU_LOCAL_OBSERVATION=false` and start a new
   session or batch. See [measurements and reproduction](research/LOCAL_OBSERVATION.md).
 
+### Local navigation
+
+Before starting a new session set both `HAINDY_CU_LOCAL_OBSERVATION=true`
+and `HAINDY_CU_LOCAL_PRIMITIVES=true` (settings file
+`computer_use.local_primitives`, default false). This applies only to
+literal `act` in execute mode on a single Linux X11 display. The Linux
+install includes python-xlib. Confirm that the intended window has focus.
+
+| Exact instruction | Effect |
+| --- | --- |
+| `press tab`, `press up`, `press down`, `press left`, `press right` | Send one key to the focused window |
+| `scroll up N pixels`, `scroll down N pixels` | Send one scroll at the current pointer inside the focused window. Wheel steps and application settings determine actual distance. |
+
+Use single spaces and ASCII letters in either case. N is a decimal integer
+from 1 through the smaller of 999 and `HAINDY_SCROLL_MAX_MAGNITUDE` (default
+600), without leading zeros. Punctuation, extra words, modifiers, substituted
+variables and instructions containing registered secrets stay with the
+ordinary planner. The same applies to other surfaces, unavailable observation,
+domain restrictions and safety policies other than `auto_approve`.
+Leave routing off wherever provider review of every command is required.
+
+The local route sends no planner image or text. It checks input ownership
+and the current screen before dispatch. Missing or changed focus, modifiers
+other than Caps Lock or Num Lock, held buttons, a moved scroll target or
+an obsolete frame can stop the command. Do not retry blindly after an
+error. Inspect current state and issue a new instruction when appropriate.
+Success reports dispatch and post-input evidence. Assertions, exploration
+and test verdicts still use their usual paths. Look for `local_primitive`
+in timing logs. Set `HAINDY_CU_LOCAL_PRIMITIVES=false` and restart the
+session to resume normal planning. Turn observation off separately to
+restore fixed waits.
+
+### Provider responses and interruption
+
+OpenAI uses `HAINDY_OPENAI_CU_TRANSPORT=responses_websocket` by default.
+A connection failure before submission can fall back to HTTP. Once sending
+has started, an interrupted or incomplete stream fails the request and
+discards the socket. Inspect the screen before continuing. To use HTTP
+directly set `HAINDY_OPENAI_CU_TRANSPORT=responses_http` in a new session.
+Both transports require completed responses and calls. WebSocket output
+items prepare an ordered list. No delta authorizes input.
+
+Google and Anthropic keep their normal request formats. Malformed argument
+containers, error responses and repeated explicit call IDs within a step
+stop execution. Google calls without IDs keep their sequence correlation.
+Safety checks still apply to provider calls. Use observation on supported
+surfaces for screen checks before each action. Cancellation can prevent a
+queued action but cannot undo input already delivered.
+
+The [comparison and pilot guide](research/INTERRUPTIBLE_CONTROL.md) covers
+generated fixtures, optional API calls, costs and stop controls. Ordinary
+sessions never start the pilot, a second classifier or a microphone.
+
 ### Reproduce the offline comparison
 
 See the [reference results](research/COMPUTER_USE_EVIDENCE.md) for the measured revisions and limitations.

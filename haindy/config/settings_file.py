@@ -50,6 +50,7 @@ _JSON_TO_FIELD: dict[str, str] = {
     "computer_use.safety_policy": "cu_safety_policy",
     "computer_use.openai_initial_screenshot": "openai_cu_initial_screenshot",
     "computer_use.openai_transport": "openai_cu_transport",
+    "computer_use.local_primitives": "cu_local_primitives",
     "computer_use.local_observation": "cu_local_observation",
     "computer_use.observation_timeout_ms": "cu_observation_timeout_ms",
     "computer_use.visual_mode": "cu_visual_mode",

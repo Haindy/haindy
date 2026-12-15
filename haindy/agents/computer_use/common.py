@@ -107,10 +107,14 @@ def _google_function_call_payload(step: dict[str, Any]) -> dict[str, Any] | None
 
 
 def _google_function_call_arguments(payload: dict[str, Any]) -> dict[str, Any]:
-    raw_arguments = payload.get("arguments") or payload.get("args") or {}
-    if isinstance(raw_arguments, dict):
-        return raw_arguments
-    return {}
+    raw_arguments = payload.get("arguments")
+    if raw_arguments is None:
+        raw_arguments = payload.get("args")
+    if raw_arguments is None:
+        return {}
+    if not isinstance(raw_arguments, dict):
+        raise ComputerUseExecutionError("Malformed Google function arguments.")
+    return raw_arguments
 
 
 def normalize_key_sequence(key: str) -> str:
@@ -263,9 +267,7 @@ def extract_google_function_call_envelopes(
                 continue
             if str(output.get("type") or "").strip().lower() != "function_call":
                 continue
-            raw_arguments = output.get("arguments") or output.get("args") or {}
-            if not isinstance(raw_arguments, dict):
-                raw_arguments = {}
+            raw_arguments = _google_function_call_arguments(output)
             sequence += 1
             envelopes.append(
                 GoogleFunctionCallEnvelope(
@@ -311,9 +313,7 @@ def extract_google_function_call_envelopes(
         if not func_call:
             continue
         if isinstance(func_call, dict):
-            raw_arguments = func_call.get("args") or func_call.get("arguments") or {}
-            if not isinstance(raw_arguments, dict):
-                raw_arguments = {}
+            raw_arguments = _google_function_call_arguments(func_call)
             func_call = SimpleNamespace(
                 name=func_call.get("name"),
                 args=raw_arguments,
@@ -427,8 +427,8 @@ def extract_anthropic_computer_calls(
             continue
         member_name = str(item.get("name") or "").strip()
         member_input = item.get("input")
-        if not isinstance(member_input, dict):
-            member_input = {}
+        if not member_name or not isinstance(member_input, dict):
+            raise ComputerUseExecutionError("Malformed Anthropic computer call.")
         calls.append(
             {
                 "id": item.get("id") or "",

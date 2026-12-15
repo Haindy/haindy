@@ -16,7 +16,9 @@ from haindy.config.settings import (
     Settings,
 )
 from haindy.core.coordinate_cache import CoordinateCache
+from haindy.core.enhanced_types import ComputerToolTurn
 from haindy.core.interfaces import AutomationDriver
+from haindy.monitoring import loop_timing
 from haindy.monitoring.debug_logger import DebugLogger
 from haindy.runtime.environment import coordinate_cache_path_for_environment
 from haindy.utils.model_logging import ModelCallLogger, get_model_logger
@@ -39,6 +41,7 @@ from .common import (
 )
 from .google_mixin import GoogleComputerUseMixin, genai
 from .openai_mixin import OpenAIComputerUseMixin
+from .primitives import Primitive, parse_primitive
 from .support_mixin import ComputerUseSupportMixin
 from .transports import (
     ComputerUseTransport,
@@ -113,6 +116,7 @@ class ComputerUseSession(
     _google_previous_interaction_id: str | None
     _google_turn_index: int
     _step_response_ids: list[str]
+    _seen_calls: set[str]
     _step_last_response: dict[str, Any]
 
     def __init__(
@@ -229,7 +233,7 @@ class ComputerUseSession(
         self._interaction_constraints = InteractionConstraints()
         self._last_pointer_position: tuple[int, int] | None = None
         self._openai_transport = None
-        if self._provider == "openai":
+        if self._provider == "openai" and client is not None:
             self._openai_transport = self._build_openai_transport()
         self._visual_state_planner = VisualStatePlanner(
             visual_mode=getattr(self._settings, "cu_visual_mode", "keyframe_patch"),
@@ -251,6 +255,7 @@ class ComputerUseSession(
         self._google_previous_interaction_id = None
         self._google_turn_index = 0
         self._step_response_ids = []
+        self._seen_calls = set()
         self._step_last_response = {}
 
     def _build_openai_transport(self) -> ComputerUseTransport:
@@ -297,6 +302,7 @@ class ComputerUseSession(
         self._google_previous_interaction_id = None
         self._google_turn_index = 0
         self._step_response_ids = []
+        self._seen_calls = set()
         self._step_last_response = {}
 
     async def close(self) -> None:
@@ -318,6 +324,7 @@ class ComputerUseSession(
         self._google_previous_interaction_id = None
         self._google_turn_index = 0
         self._step_response_ids = []
+        self._seen_calls = set()
         self._step_last_response = {}
 
     async def execute_step_action(
@@ -488,6 +495,69 @@ class ComputerUseSession(
                 "Computer Use step reflection timed out after "
                 f"{effective_timeout_seconds:.1f} seconds."
             ) from exc
+
+    async def run_primitive(
+        self, command: Primitive, screenshot: bytes, metadata: dict[str, Any]
+    ) -> ComputerUseSessionResult:
+        """Execute one authorized literal command inside the normal evidence boundary."""
+        result = ComputerUseSessionResult()
+        self.begin_step_scope()
+        try:
+            action = parse_primitive(
+                command.instruction, self._settings.scroll_max_magnitude
+            )
+            if (
+                not action
+                or metadata.get("interaction_mode") != "execute"
+                or metadata.get("environment") != "desktop"
+                or not self._settings.cu_local_primitives
+                or not self._settings.cu_local_observation
+                or self._allowed_domains
+                or self._blocked_domains
+                or self._settings.cu_safety_policy != "auto_approve"
+                or self._settings.actions_computer_tool_max_turns < 1
+                or not command.current(self._automation_driver)
+            ):
+                self._mark_terminal_failure(
+                    result=result,
+                    code="stale_target",
+                    reason="Cannot confirm local input authorization and focus. No input sent.",
+                )
+                return result
+            self._interaction_constraints = InteractionConstraints.from_text(
+                command.instruction
+            ).apply_overrides(metadata)
+            self._maybe_seed_initial_keyframe(screenshot)
+            turn = ComputerToolTurn(
+                call_id=command.call_id, action_type=action["type"], parameters=action
+            )
+            _inject_context_metadata(turn, metadata)
+            turn.metadata["route"] = "local"
+            if self._should_abort_on_safety(turn, result):
+                return result
+            with loop_timing.Phase("local_primitive"):
+                await self._execute_tool_action(
+                    turn=turn,
+                    metadata=metadata,
+                    turn_index=1,
+                    environment="desktop",
+                    use_cache=False,
+                    primitive=command,
+                )
+            if self._record_action_result(result, turn):
+                if turn.status != "executed":
+                    self._mark_terminal_failure(
+                        result=result,
+                        code="local_rejected",
+                        reason=turn.error_message or "Local action rejected.",
+                    )
+                else:
+                    result.final_output = (
+                        "Input executed locally. Verify the result on screen."
+                    )
+            return result
+        finally:
+            await self.close()
 
     async def run(
         self,

@@ -364,6 +364,19 @@ class GoogleComputerUseMixin:
                     result.response_ids.append(response_dict.get("id", ""))
                 continue
 
+            ids = [getattr(e.function_call, "id", None) for e in call_envelopes]
+            if not self._accept_batch(
+                result,
+                [value for value in ids if value is not None],
+                response_dict.get("status") in {None, "completed", "requires_action"}
+                and not response_dict.get("error")
+                and all(
+                    str(getattr(e.function_call, "name", "") or "").strip()
+                    and isinstance(getattr(e.function_call, "args", {}), dict)
+                    for e in call_envelopes
+                ),
+            ):
+                return result
             ambiguous_reask_attempts = 0
             executed_turns: list[ComputerToolTurn] = []
             for envelope in call_envelopes:

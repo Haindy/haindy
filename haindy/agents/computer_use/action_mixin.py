@@ -24,6 +24,7 @@ from .common import (
     normalize_coordinates,
     normalize_key_sequence,
 )
+from .primitives import Primitive
 from .types import ComputerUseExecutionError, ComputerUseSessionResult
 from .visual_state import VisualFrame, build_keyframe
 
@@ -88,6 +89,7 @@ class ComputerUseActionMixin:
         cache_label: str | None = None,
         cache_action: str = "click",
         use_cache: bool = True,
+        primitive: Primitive | None = None,
     ) -> None:
         """Dispatch once and publish evidence only after dispatch returns."""
         driver = self._automation_driver
@@ -143,6 +145,7 @@ class ComputerUseActionMixin:
                             cache_label,
                             cache_action,
                             use_cache,
+                            primitive,
                         )
                         event["status"] = turn.status
                         event["observation_only"] = turn.action_type == "screenshot"
@@ -242,6 +245,7 @@ class ComputerUseActionMixin:
         cache_label: str | None = None,
         cache_action: str = "click",
         use_cache: bool = True,
+        primitive: Primitive | None = None,
     ) -> bool:
         """Execute a single Computer Use tool action via the automation driver."""
         action = turn.parameters or {}
@@ -299,6 +303,18 @@ class ComputerUseActionMixin:
                     implicit_modifier = "shift"
 
                 await self._enforce_domain_policy(action_type)
+                task = asyncio.current_task()
+                if task and task.cancelling():
+                    raise asyncio.CancelledError
+                if loop_timing.remaining(1) <= 0:
+                    raise ComputerUseExecutionError(
+                        "Command deadline expired before input."
+                    )
+                if primitive and not primitive.current(self._automation_driver):
+                    turn.metadata["observation"] = "stale_target"
+                    raise ComputerUseExecutionError(
+                        "Input focus changed. Stopped before dispatch."
+                    )
 
                 if (
                     self._interaction_constraints.disallow_scroll

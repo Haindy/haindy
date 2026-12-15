@@ -130,6 +130,14 @@ layout can stop a queued action. Check the returned screen before proceeding.
 See [limits and rollback](docs/RUNBOOK.md#local-observation) and
 [paired results](docs/research/LOCAL_OBSERVATION.md).
 
+On a single Linux X11 display, also set `HAINDY_CU_LOCAL_PRIMITIVES=true`
+to try literal navigation commands such as `haindy act "press tab" --session <id>`
+or `haindy act "scroll down 120 pixels" --session <id>`. The focused target
+gets one direct input without a planner request. Check the returned screen.
+Both options default to false. Other instructions still use the configured
+provider. See the [exact grammar and restrictions](docs/RUNBOOK.md#local-navigation)
+and [measurements](docs/research/INTERRUPTIBLE_CONTROL.md).
+
 ### Session variables
 
 Store values your agent can reference across commands:

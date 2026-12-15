@@ -175,6 +175,7 @@ SETTINGS_ENV_VARS: dict[str, str] = {
     "cu_safety_policy": "HAINDY_CU_SAFETY_POLICY",
     "openai_cu_transport": "HAINDY_OPENAI_CU_TRANSPORT",
     "openai_cu_initial_screenshot": "HAINDY_OPENAI_CU_INITIAL_SCREENSHOT",
+    "cu_local_primitives": "HAINDY_CU_LOCAL_PRIMITIVES",
     "cu_local_observation": "HAINDY_CU_LOCAL_OBSERVATION",
     "cu_observation_timeout_ms": "HAINDY_CU_OBSERVATION_TIMEOUT_MS",
     "cu_visual_mode": "HAINDY_CU_VISUAL_MODE",
@@ -846,6 +847,10 @@ class Settings(BaseModel):
     openai_cu_initial_screenshot: bool = Field(
         default=False,
         description="Include an available full screenshot on the first OpenAI computer-use request",
+    )
+    cu_local_primitives: bool = Field(
+        default=False,
+        description="Route exact navigation commands through local observation",
     )
     cu_local_observation: bool = Field(
         default=False, description="Use bounded local observation on supported surfaces"

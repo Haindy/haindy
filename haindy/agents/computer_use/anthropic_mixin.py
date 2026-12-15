@@ -155,6 +155,13 @@ class AnthropicComputerUseMixin:
             if not calls:
                 break
 
+            if not self._accept_batch(
+                result,
+                [call["id"] for call in calls],
+                response_dict.get("stop_reason") in {None, "tool_use", "end_turn"}
+                and not response_dict.get("error"),
+            ):
+                return result
             executed_turns: list[ComputerToolTurn] = []
             halted_call_ids: list[str] = []
             for call_index, call in enumerate(calls):
