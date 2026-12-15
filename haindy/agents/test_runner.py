@@ -39,6 +39,7 @@ from haindy.core.types import (
     TestStep,
     TestSummary,
 )
+from haindy.monitoring import loop_timing
 from haindy.monitoring.logger import get_logger, get_run_id
 from haindy.runtime.environment import (
     coordinate_cache_path_for_environment,
@@ -231,11 +232,14 @@ class TestRunner(BaseAgent):
                         issues_found[f"step_{step.step_number}"] = (
                             f"Expected {step.expected_result}. Observed: {observed}"
                         )
-                    latest_screenshot_path = (
-                        step.screenshot_after
-                        or step.screenshot_before
-                        or latest_screenshot_path
-                    )
+                    if step.evidence_failed:
+                        latest_screenshot_path = None
+                    else:
+                        latest_screenshot_path = (
+                            step.screenshot_after
+                            or step.screenshot_before
+                            or latest_screenshot_path
+                        )
 
         if steps_total == 0:
             steps_total = len(getattr(test_state.test_plan, "steps", []) or [])
@@ -434,6 +438,16 @@ class TestRunner(BaseAgent):
         Returns:
             Updated test state with comprehensive test report
         """
+        if loop_timing.correlation():
+            return await self._execute_test_plan(test_state, initial_url)
+        with loop_timing.Command("batch", run_id=get_run_id()):
+            final = await self._execute_test_plan(test_state, initial_url)
+            loop_timing.finish(final.status.value)
+            return final
+
+    async def _execute_test_plan(
+        self, test_state: TestState, initial_url: str | None
+    ) -> TestState:
         test_plan = test_state.test_plan
         logger.info(
             "Starting enhanced test plan execution",

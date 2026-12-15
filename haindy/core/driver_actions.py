@@ -7,6 +7,7 @@ from collections.abc import Iterable
 from typing import Any
 
 from haindy.core.interfaces import AutomationDriver
+from haindy.monitoring import loop_timing
 
 
 class DriverActionError(ValueError):
@@ -177,10 +178,15 @@ async def replay_driver_actions(
         else:  # pragma: no cover - normalize_driver_actions prevents this
             raise DriverActionError(f"Unsupported driver action type: {action_type}")
 
-        if timeout is not None and action_type != "wait":
-            await asyncio.wait_for(coro, timeout=timeout)
-        else:
-            await coro
+        loop_timing.begin_action()
+        with loop_timing.Phase(
+            "dispatch", replay=True, requested_ms=action.get("duration_ms")
+        ):
+            if timeout is not None and action_type != "wait":
+                await asyncio.wait_for(coro, timeout=timeout)
+            else:
+                await coro
 
         if action_type != "wait" and stabilization > 0:
-            await driver.wait(stabilization)
+            with loop_timing.Phase("stabilize", requested_ms=stabilization):
+                await driver.wait(stabilization)

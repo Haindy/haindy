@@ -179,7 +179,7 @@ Return the current state of the running background task. See CLI_SPEC.md for the
 | `command` | Yes | The subcommand that was run. |
 | `status` | Yes | Machine-readable signal. `error` means Haindy itself failed (bug/crash), `failure` means the action or assertion failed. |
 | `response` | Yes | Human-readable. On success: what happened. On failure: what was expected vs. what was observed. |
-| `screenshot_path` | Yes (when session active) | Absolute path to the latest screenshot. `null` only for commands with no device context (e.g. `session list`, `session vars`). Async dispatch includes the initial screenshot taken at accept time. |
+| `screenshot_path` | Yes (when session active) | Absolute path to the latest eligible full screenshot. `null` when there is no device context or post-action evidence failed. Async dispatch includes the initial screenshot taken at accept time. |
 | `meta.exit_reason` | Yes | Why the command terminated. Sync: `completed`, `element_not_found`, etc. Async dispatch: `dispatched`. Status polls: reflects the background task state. |
 | `meta.duration_ms` | Yes | Wall-clock time for the command in milliseconds. For status polls, this is the poll latency, not the background task elapsed time. |
 | `meta.actions_taken` | Yes | Number of atomic device operations performed. For async dispatch this is 1 (the initial screenshot). For status polls this reflects the background task's running total. |

@@ -11,6 +11,8 @@ from urllib.parse import urljoin
 import websockets
 from openai import AsyncOpenAI
 
+from haindy.monitoring import loop_timing
+
 logger = logging.getLogger("haindy.agents.computer_use.transport")
 
 
@@ -70,11 +72,12 @@ class OpenAIResponsesWebSocketTransport:
             # caller's HTTP fallback without repeating the same connection attempt.
             await self._ensure_socket()
             last_error: Exception | None = None
-            for event in attempts:
+            for index, event in enumerate(attempts, start=1):
                 try:
-                    socket = await self._ensure_socket()
-                    await socket.send(json.dumps(event))
-                    return await self._read_response(socket)
+                    with loop_timing.Phase("websocket_exchange", attempt=index):
+                        socket = await self._ensure_socket()
+                        await socket.send(json.dumps(event))
+                        return await self._read_response(socket)
                 except Exception as exc:
                     last_error = exc
                     await self.close()

@@ -9,6 +9,7 @@ from typing import Any
 
 from haindy.core.interfaces import AutomationDriver
 from haindy.core.types import TestCase, TestStep
+from haindy.monitoring import loop_timing
 from haindy.monitoring.logger import get_logger
 from haindy.runtime.evidence import EvidenceManager
 
@@ -53,10 +54,14 @@ class TestRunnerArtifacts:
     def reset(self) -> None:
         self._initial_screenshot_bytes = None
         self._initial_screenshot_path = None
+        self.invalidate_latest_snapshot()
+        self._evidence = None
+
+    def invalidate_latest_snapshot(self) -> None:
+        """Keep the original before-image separate from eligible after-images."""
         self._latest_screenshot_bytes = None
         self._latest_screenshot_path = None
         self._latest_screenshot_origin = None
-        self._evidence = None
 
     @property
     def latest_screenshot_bytes(self) -> bytes | None:
@@ -97,10 +102,11 @@ class TestRunnerArtifacts:
             0.0,
         )
         if wait_seconds:
-            await asyncio.sleep(wait_seconds)
+            with loop_timing.Phase("initial_wait", requested_ms=wait_seconds * 1000):
+                await asyncio.sleep(wait_seconds)
 
         try:
-            screenshot = await self._automation_driver.screenshot()
+            screenshot = await loop_timing.capture(self._automation_driver)
         except Exception as exc:  # pragma: no cover - defensive path
             logger.warning(
                 "Failed to capture initial screenshot",
@@ -146,7 +152,7 @@ class TestRunnerArtifacts:
             return InterpretationScreenshot(None, None, None)
 
         try:
-            screenshot = await self._automation_driver.screenshot()
+            screenshot = await loop_timing.capture(self._automation_driver)
         except Exception as exc:  # pragma: no cover - defensive path
             logger.warning(
                 "Failed to capture screenshot for interpretation",
@@ -181,7 +187,7 @@ class TestRunnerArtifacts:
             return None
 
         try:
-            screenshot = await self._automation_driver.screenshot()
+            screenshot = await loop_timing.capture(self._automation_driver)
         except Exception as exc:  # pragma: no cover - defensive path
             logger.warning(
                 "Failed to capture screenshot",

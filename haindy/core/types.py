@@ -513,6 +513,14 @@ class StepResult(BaseModel):
         default_factory=list, description="List of sub-actions performed"
     )
 
+    @property
+    def evidence_failed(self) -> bool:
+        """A missing after-image must never fall back to pre-input evidence."""
+        return any(
+            action.get("terminal_failure_code") == "post_action_evidence_failed"
+            for action in self.actions_performed
+        )
+
 
 class BugReport(BaseModel):
     """Detailed bug report for a failed test step."""

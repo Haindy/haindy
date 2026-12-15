@@ -12,6 +12,7 @@ from urllib.parse import urlparse
 from uuid import uuid4
 
 from haindy.core.enhanced_types import ComputerToolTurn, SafetyEvent
+from haindy.monitoring import loop_timing
 from haindy.runtime.environment import (
     RuntimeEnvironmentName,
     normalize_runtime_environment_name,
@@ -251,7 +252,8 @@ class ComputerUseSupportMixin:
         """Wait for the configured stabilization interval."""
         wait_ms = self._settings.actions_computer_tool_stabilization_wait_ms
         if wait_ms > 0:
-            await self._automation_driver.wait(wait_ms)
+            with loop_timing.Phase("stabilize", requested_ms=wait_ms):
+                await self._automation_driver.wait(wait_ms)
 
     async def _maybe_get_current_url(
         self: _ComputerUseSession,
@@ -550,9 +552,14 @@ class ComputerUseSupportMixin:
         metadata: dict[str, Any],
         skip_localization: bool = False,
     ) -> ComputerUseFollowUpBatch:
-        """Capture one fresh follow-up state and build the shared batch model."""
-        screenshot_bytes = await self._automation_driver.screenshot()
-        current_url = await self._maybe_get_current_url()
+        """Use the last action's full capture for all outputs in this batch."""
+        last = call_groups[-1][-1]
+        if self._active_turn is last and self._turn_frame is not None:
+            screenshot_bytes = self._turn_frame.image_bytes
+            current_url = last.metadata.get("current_url")
+        else:
+            screenshot_bytes = await loop_timing.capture(self._automation_driver)
+            current_url = await self._maybe_get_current_url()
         if not current_url:
             current_url = "desktop://"
         interaction_mode = str(metadata.get("interaction_mode") or "").strip().lower()
@@ -562,20 +569,22 @@ class ComputerUseSupportMixin:
             for turn in group
             if turn.action_type
         ]
-        plan = await self._visual_state_planner.build_follow_up_frame(
-            screenshot_bytes=screenshot_bytes,
-            metadata=metadata,
-            action_types=action_types,
-            previous_keyframe=self._current_keyframe,
-            turns_since_keyframe=self._turns_since_keyframe,
-            turns_since_cartography_refresh=self._turns_since_cartography_refresh,
-            cartography=(
-                self._current_keyframe.cartography
-                if self._current_keyframe is not None
-                else None
-            ),
-            skip_localization=skip_localization,
-        )
+        with loop_timing.Phase("prepare_frame") as event:
+            plan = await self._visual_state_planner.build_follow_up_frame(
+                screenshot_bytes=screenshot_bytes,
+                metadata=metadata,
+                action_types=action_types,
+                previous_keyframe=self._current_keyframe,
+                turns_since_keyframe=self._turns_since_keyframe,
+                turns_since_cartography_refresh=self._turns_since_cartography_refresh,
+                cartography=(
+                    self._current_keyframe.cartography
+                    if self._current_keyframe is not None
+                    else None
+                ),
+                skip_localization=skip_localization,
+            )
+            event["frame_kind"] = plan.visual_frame.kind
         self._current_keyframe = plan.current_keyframe
         self._last_visual_frame = plan.visual_frame
         if plan.visual_frame.kind == "keyframe":

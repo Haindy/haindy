@@ -10,6 +10,7 @@ from haindy.core.interfaces import Agent
 from haindy.core.types import AgentMessage, ConfidenceLevel
 from haindy.models.errors import ModelCallError
 from haindy.models.openai_client import OpenAIClient, ResponseStreamObserver
+from haindy.monitoring import loop_timing
 from haindy.utils.model_logging import get_model_logger, log_model_call_failure
 
 
@@ -528,18 +529,23 @@ class BaseAgent(Agent):
         model_logger = self._resolve_model_logger()
         capture = _CapturedStreamObserver(stream_observer) if should_stream else None
 
+        loop_timing.begin_turn()
         try:
-            response = await self.client.call(
-                messages=messages,
-                temperature=resolved_temperature,
-                max_tokens=max_tokens,
-                system_prompt=self.system_prompt,
-                response_format=response_format,
-                reasoning_level=resolved_reasoning,
-                modalities=resolved_modalities,
-                stream=stream,
-                stream_observer=capture or stream_observer,
-            )
+            with loop_timing.request(
+                self._client_provider or get_settings().agent_provider, messages
+            ) as event:
+                response = await self.client.call(
+                    messages=messages,
+                    temperature=resolved_temperature,
+                    max_tokens=max_tokens,
+                    system_prompt=self.system_prompt,
+                    response_format=response_format,
+                    reasoning_level=resolved_reasoning,
+                    modalities=resolved_modalities,
+                    stream=stream,
+                    stream_observer=capture or stream_observer,
+                )
+                event.update(loop_timing.usage(response))
         except Exception as exc:
             if model_logger is not None and callable(
                 getattr(model_logger, "log_outcome", None)

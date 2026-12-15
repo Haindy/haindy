@@ -12,6 +12,7 @@ from haindy.agents.computer_use.transports import (
     OpenAIResponsesHTTPTransport,
     OpenAIResponsesWebSocketTransport,
 )
+from haindy.monitoring import loop_timing
 from tests.computer_use_session_support import make_session
 
 pytest_plugins = ("tests.computer_use_session_support",)
@@ -72,6 +73,7 @@ async def test_stalled_initial_websocket_handshake_falls_back_to_http_once(
     mock_browser,
     session_settings,
     monkeypatch,
+    caplog,
 ) -> None:
     connect_calls = 0
 
@@ -89,7 +91,10 @@ async def test_stalled_initial_websocket_handshake_falls_back_to_http_once(
     )
     mock_client.base_url = "https://api.openai.com/v1"
     mock_client.api_key = "test-key"
-    mock_client.responses.create.return_value = {"id": "resp_http"}
+    mock_client.responses.create.return_value = {
+        "id": "resp_http",
+        "usage": {"input_tokens": 25, "output_tokens": 7, "cost_usd": 0.02},
+    }
     session_settings.openai_cu_transport = "responses_websocket"
     session = make_session(
         mock_client=mock_client,
@@ -99,9 +104,23 @@ async def test_stalled_initial_websocket_handshake_falls_back_to_http_once(
     )
     payload = {"model": "gpt-6.2-sol", "input": "Inspect the screen."}
 
-    response = await session._create_response(payload)
+    caplog.set_level("INFO", logger="haindy.monitoring.loop_timing")
+    with loop_timing.Command("act", session_id="test"):
+        response = await session._create_response(payload)
 
-    assert response == {"id": "resp_http"}
+    assert response["id"] == "resp_http"
+    attempts = [
+        r.loop_timing
+        for r in caplog.records
+        if hasattr(r, "loop_timing") and r.loop_timing["stage"] == "provider"
+    ]
+    assert [r["attempt"] for r in attempts] == [1, 2]
+    first, second = attempts
+    assert first["model_turn_id"] == second["model_turn_id"]
+    assert first["error_type"] and "cost_usd" not in first
+    assert second["input_tokens"] == 25
+    assert second["output_tokens"] == 7
+    assert second["cost_usd"] == 0.02
     assert connect_calls == 1
     mock_client.responses.create.assert_awaited_once_with(**payload)
     assert isinstance(session._openai_transport, OpenAIResponsesHTTPTransport)

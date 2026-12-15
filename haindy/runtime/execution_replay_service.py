@@ -12,6 +12,7 @@ from uuid import uuid4
 from haindy.core.coordinate_cache import CoordinateCache
 from haindy.core.driver_actions import replay_driver_actions
 from haindy.core.types import StepResult, TestCase, TestStatus, TestStep
+from haindy.monitoring import loop_timing
 from haindy.monitoring.logger import get_logger
 from haindy.runtime.environment import (
     coordinate_cache_path_for_environment,
@@ -325,16 +326,36 @@ class ExecutionReplayService:
         replay_wait_budget_ms = REPLAY_VALIDATION_MODEL_WAIT_BUDGET_MS
 
         while True:
-            verification = await request.verify_expected_outcome(
-                test_case=request.test_case,
-                step=request.step,
-                action_results=[replay_action],
-                screenshot_before=request.screenshot_before,
-                screenshot_after=screenshot_after,
-                execution_history=request.execution_history,
-                next_test_case=request.next_test_case,
-                replay_wait_budget_ms=replay_wait_budget_ms,
-            )
+            if not screenshot_after or not screenshot_path:
+                reason = "Executed cached input. Could not capture the current screen to verify the result. Stopped without retrying."
+                replay_actions_performed[0].update(
+                    success=False,
+                    terminal_failure_code="post_action_evidence_failed",
+                    error=reason,
+                    confidence=0.0,
+                )
+                request.step_result.screenshot_after = None
+                replay_action_record["screenshots"].pop("after", None)
+                verification: dict[str, Any] = {
+                    "verdict": "FAIL",
+                    "actual_result": reason,
+                    "reasoning": reason,
+                    "confidence": 0.0,
+                    "is_blocker": True,
+                }
+                break
+            with loop_timing.Phase("validate", replay=True) as event:
+                verification = await request.verify_expected_outcome(
+                    test_case=request.test_case,
+                    step=request.step,
+                    action_results=[replay_action],
+                    screenshot_before=request.screenshot_before,
+                    screenshot_after=screenshot_after,
+                    execution_history=request.execution_history,
+                    next_test_case=request.next_test_case,
+                    replay_wait_budget_ms=replay_wait_budget_ms,
+                )
+                event["passed"] = verification.get("verdict") == "PASS"
             if verification.get("verdict") == "PASS":
                 break
 
@@ -369,7 +390,8 @@ class ExecutionReplayService:
                     "wait_reasoning": verification.get("wait_reasoning", ""),
                 },
             )
-            await asyncio.sleep(wait_ms / 1000.0)
+            with loop_timing.Phase("validation_wait", requested_ms=wait_ms):
+                await asyncio.sleep(wait_ms / 1000.0)
             replay_wait_budget_ms -= wait_ms
             replay_wait_spent_ms += wait_ms
             replay_wait_cycles += 1
@@ -379,6 +401,7 @@ class ExecutionReplayService:
             )
             if screenshot_path:
                 request.step_result.screenshot_after = screenshot_path
+                replay_action_record["screenshots"]["after"] = screenshot_path
 
         request.step_result.actions_performed = replay_actions_performed
         request.step_result.status = (
@@ -396,7 +419,10 @@ class ExecutionReplayService:
         )
         request.step_result.confidence = float(verification.get("confidence", 0.0))
 
-        if verification.get("verdict") == "FAIL":
+        if (
+            verification.get("verdict") == "FAIL"
+            and not request.step_result.evidence_failed
+        ):
             logger.info(
                 "Execution replay validation failed; invalidating cache",
                 extra={

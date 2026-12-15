@@ -146,6 +146,34 @@ The Action Agent executes browser interactions on behalf of the Test Runner. It 
 6. **Trace Capture** – After every turn the agent records screenshots, current URL, latency, metadata, and aggregated response IDs for audit trails and reporting.
 7. **Loop Detection** – The agent fingerprints each computer-use turn (action type, coordinates, payload) and watches for repeated signatures with unchanged screenshots. After three identical loops it raises a structured `loop_detected` failure so the Test Runner can replan or abort without wasting additional turns.
 
+#### Post-action evidence
+
+A Computer Use invocation owns one current full frame. Each dispatch invalidates
+the preceding frame, even within a batch. Only a capture started after that
+dispatch finishes may publish for its action. Identity includes the session,
+driver, action generation and capture start, independent of pixel equality.
+Record viewport and image dimensions separately. A geometry change requires a
+new full reference and invalidates earlier crop coordinates.
+
+Use the last eligible capture for the turn record, provider feedback, Action Agent
+after-state, runner evidence, CLI promotion and next exploration assessment.
+Provider crops and scaled images are derivatives. They never replace the caller's
+full frame. A screenshot request gets fresh pixels without a stabilization delay.
+Preserve explicit waits and the configured delay after input. The first OpenAI
+request can include an available full image at original detail. Continuations
+keep the provider's conversation and tool identities.
+
+When capture fails, preserve the executed actions, stop the batch and report
+unverified evidence with no current path. Neither a previous image nor a retry
+can establish what happened. Test and replay still require an independent
+expected-outcome verdict. Unchanged pixels alone imply neither success nor failure.
+
+Emit monotonic timings with command, optional run, provider attempt, action and
+source capture identifiers in existing logs. Command elapsed time includes
+background work through terminal state. Nested intervals overlap. Omit screen
+contents, instruction text and credentials from timing records. Unknown costs
+and unobserved application response times remain unknown.
+
 #### Safety & Observation Modes
 - **Execute Mode** – Used for interaction steps. All stateful actions are permitted unless blocked by domain policy. The agent injects reminders that the model must perform the action without pausing for approval.
 - **Observe-Only Mode** – Applied automatically to assertion steps. Only passive actions (`screenshot`, `wait`, `scroll`) are allowed; any attempt to click or type is rejected and logged as policy violations.

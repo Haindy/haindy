@@ -113,23 +113,33 @@ async def test_visual_state_planner_uses_target_aware_patch_when_cartography_mat
     )
 
     assert plan.visual_frame.kind == "patch"
-    assert plan.artifact_frame.kind == "patch"
+    assert plan.artifact_frame.kind == "keyframe"
+    assert plan.artifact_frame.image_bytes == screenshot
     assert plan.visual_frame.target_bounds == VisualBounds(
         x=40,
         y=30,
         width=30,
         height=20,
     )
-    assert plan.artifact_frame.target_bounds == VisualBounds(
-        x=40,
-        y=30,
-        width=30,
-        height=20,
-    )
+    assert plan.artifact_frame.target_bounds is None
     assert plan.artifact_frame.diff_bounds is None
     assert plan.current_keyframe.kind == "keyframe"
     assert plan.current_keyframe.cartography == cartography
     assert plan.request_localization is False
+
+    rotated = _png_with_rect(width=120, height=200)
+    new_plan = await planner.build_follow_up_frame(
+        screenshot_bytes=rotated,
+        metadata={"target": "submit"},
+        action_types=["click_at"],
+        previous_keyframe=plan.current_keyframe,
+        turns_since_keyframe=1,
+        turns_since_cartography_refresh=1,
+        cartography=cartography,
+    )
+    assert new_plan.visual_frame.kind == "keyframe"
+    assert new_plan.current_keyframe.cartography is None
+    assert new_plan.artifact_frame.image_bytes == rotated
 
 
 @pytest.mark.asyncio

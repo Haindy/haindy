@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from haindy.monitoring import loop_timing
 from haindy.runtime.evidence import EvidenceManager
 from haindy.security.sanitizer import sanitize_dict, sanitize_string
 
@@ -400,7 +401,9 @@ class ModelCallLogger:
             "response": _redact_sensitive(
                 _sanitize_for_json(_normalize_response_obj(response))
             ),
-            "metadata": _redact_sensitive(_sanitize_for_json(metadata or {})),
+            "metadata": _redact_sensitive(
+                _sanitize_for_json({**(metadata or {}), **loop_timing.correlation()})
+            ),
         }
         if error is not None:
             entry["error"] = _redact_sensitive(

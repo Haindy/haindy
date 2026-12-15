@@ -11,6 +11,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from haindy.monitoring import loop_timing
 from haindy.security.sanitizer import sanitize_dict, sanitize_string
 
 logger = logging.getLogger(__name__)
@@ -173,8 +174,9 @@ class DebugLogger:
         filepath = self.debug_dir / filename
 
         # Save screenshot
-        with open(filepath, "wb") as f:
-            f.write(screenshot_bytes)
+        with loop_timing.Phase("persist", image_bytes=len(screenshot_bytes)):
+            with open(filepath, "wb") as f:
+                f.write(screenshot_bytes)
 
         logger.debug(
             "Screenshot saved: %s",

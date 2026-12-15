@@ -26,6 +26,7 @@ from haindy.core.types import StepResult, TestCaseResult, TestState, TestStatus
 from haindy.linux.controller import DesktopController
 from haindy.mobile.controller import MobileController
 from haindy.mobile.ios_controller import IOSController
+from haindy.monitoring import loop_timing
 from haindy.monitoring.debug_logger import initialize_debug_logger
 from haindy.monitoring.logger import get_logger, set_run_id
 from haindy.runtime.agent_factory import AgentFactory
@@ -288,6 +289,24 @@ class ToolCallSessionRuntime:
     async def handle_request(self, request: ToolCallRequest) -> ToolCallEnvelope:
         """Handle one validated daemon request."""
 
+        if request.command not in {
+            "act",
+            "explore",
+            "test",
+            "session_status",
+            "screenshot",
+        }:
+            return await self._handle_request(request)
+        with loop_timing.Command(request.command, session_id=self.session_id):
+            envelope = await self._handle_request(request)
+            loop_timing.finish(
+                envelope.status.value,
+                envelope.meta.exit_reason.value,
+                dispatched=envelope.meta.exit_reason == ExitReason.DISPATCHED,
+            )
+            return envelope
+
+    async def _handle_request(self, request: ToolCallRequest) -> ToolCallEnvelope:
         started = time.perf_counter()
         self._sync_secret_redaction()
         self._last_activity_monotonic = time.monotonic()
@@ -407,6 +426,7 @@ class ToolCallSessionRuntime:
             raise RuntimeError("ActionAgent is not initialized.")
 
         instruction = self.variables.interpolate(request.instruction or "")
+        self.metadata.latest_screenshot_path = None
         result = await self.action_agent.execute_tool_instruction(
             instruction,
             test_context=self._tool_context("act"),
@@ -743,6 +763,7 @@ class ToolCallSessionRuntime:
             state.response = f"Test failed with an internal error: {exc}."
         finally:
             self._settle_background_actions(state)
+            loop_timing.finish(state.status.value, state.exit_reason.value)
             if asyncio.current_task() is self._background_task:
                 self._background_task = None
                 self._background_task_kind = None
@@ -806,7 +827,7 @@ class ToolCallSessionRuntime:
         state.issues_found = summary["issues_found"]
         state.exit_reason = summary["exit_reason"]
         state.actions_taken = max(state.actions_taken, summary["actions_taken"])
-        state.screenshot_path = summary["screenshot_path"] or state.screenshot_path
+        state.screenshot_path = summary["screenshot_path"]
         state.set_phase("completed", agent="test_runner")
 
     async def _run_explore_task(
@@ -859,6 +880,7 @@ class ToolCallSessionRuntime:
             state.response = f"Exploration failed with an internal error: {exc}."
         finally:
             self._settle_background_actions(state)
+            loop_timing.finish(state.status.value, state.exit_reason.value)
             if asyncio.current_task() is self._background_task:
                 self._background_task = None
                 self._background_task_kind = None
@@ -898,11 +920,22 @@ class ToolCallSessionRuntime:
             _attempt_counts[action_key] = _attempt_counts.get(action_key, 0) + 1
             consecutive_attempts = _attempt_counts[action_key]
 
+            state.screenshot_path = None
+            self.metadata.latest_screenshot_path = None
             result = await self.action_agent.execute_tool_instruction(
                 next_action.action,
                 test_context=self._tool_context("explore"),
             )
             state.actions_taken += self._count_action_result_actions(result)
+            if result.terminal_failure_code == "post_action_evidence_failed":
+                state.status = ExploreTaskStatus.ERROR
+                state.exit_reason = ExitReason.DEVICE_ERROR
+                state.current_focus = None
+                state.response = (
+                    result.terminal_failure_reason
+                    or "Post-action evidence unavailable."
+                )
+                return
             screenshot_bytes, screenshot_path = await self._background_result_snapshot(
                 result
             )
@@ -1010,15 +1043,11 @@ class ToolCallSessionRuntime:
     ) -> tuple[bytes, str | None]:
         screenshot_path = self._promote_result_screenshot(result)
         after = result.environment_state_after
-        before = result.environment_state_before
-        if after is not None and after.screenshot is not None:
-            return after.screenshot, screenshot_path
-        if before is not None and before.screenshot is not None:
-            return before.screenshot, screenshot_path
-        fresh = await self._take_screenshot_bytes()
         if screenshot_path is None:
-            screenshot_path = self._store_screenshot_bytes(fresh)
-        return fresh, screenshot_path
+            raise RuntimeError("No current evidence for exploration assessment.")
+        if after is not None and after.screenshot:
+            return after.screenshot, screenshot_path
+        return Path(screenshot_path).read_bytes(), screenshot_path
 
     def _summarize_test_result(self, final_state: TestState) -> dict[str, Any]:
         case_results = (
@@ -1180,6 +1209,7 @@ class ToolCallSessionRuntime:
         self._command_counter += 1
         run_id = f"{self.session_id}-{self._command_counter:04d}-{command_name}"
         set_run_id(run_id)
+        loop_timing.bind_run(run_id)
         initialize_debug_logger(
             run_id,
             debug_dir=get_screenshots_dir(self.session_id),
@@ -1194,6 +1224,7 @@ class ToolCallSessionRuntime:
     def _activate_background_context(self, run_id: str) -> None:
         """Bind the stable run context used by one background task."""
         set_run_id(run_id)
+        loop_timing.bind_run(run_id)
         initialize_debug_logger(
             run_id,
             debug_dir=get_screenshots_dir(self.session_id),
@@ -1257,7 +1288,7 @@ class ToolCallSessionRuntime:
         if self.controller is None:
             raise RuntimeError("Controller is not initialized.")
         async with self._device_lock:
-            return await self.controller.driver.screenshot()
+            return await loop_timing.capture(self.controller.driver)
 
     def _build_startup_response(self) -> str:
         if self.backend == "mobile_adb":
@@ -1334,7 +1365,8 @@ class ToolCallSessionRuntime:
             get_screenshots_dir(self.session_id)
             / f"step_{self.metadata.screenshot_count:03d}.png"
         )
-        destination.write_bytes(screenshot_bytes)
+        with loop_timing.Phase("promote"):
+            destination.write_bytes(screenshot_bytes)
         self.metadata.latest_screenshot_path = str(destination.resolve())
         save_session_metadata(self.metadata)
         return str(destination.resolve())
@@ -1350,7 +1382,8 @@ class ToolCallSessionRuntime:
             get_screenshots_dir(self.session_id)
             / f"step_{self.metadata.screenshot_count:03d}.png"
         )
-        shutil.copyfile(source, destination)
+        with loop_timing.Phase("promote"):
+            shutil.copyfile(source, destination)
         self.metadata.latest_screenshot_path = str(destination.resolve())
         save_session_metadata(self.metadata)
         return str(destination.resolve())
@@ -1377,22 +1410,22 @@ class ToolCallSessionRuntime:
     ) -> str | None:
         """Return the canonical response screenshot path for an action result."""
 
+        if result.terminal_failure_code == "post_action_evidence_failed":
+            self.metadata.latest_screenshot_path = None
+            return None
         after = result.environment_state_after
         if after is not None:
-            if after.screenshot_path:
-                try:
-                    return self._promote_existing_screenshot(after.screenshot_path)
-                except FileNotFoundError:
-                    pass
-            if after.screenshot is not None:
+            if after.screenshot:
                 return self._store_screenshot_bytes(after.screenshot)
+            if after.screenshot_path:
+                with suppress(FileNotFoundError):
+                    return self._promote_existing_screenshot(after.screenshot_path)
 
-        before = result.environment_state_before
-        if before is not None and before.screenshot is not None:
-            return self._store_screenshot_bytes(before.screenshot)
-        if fallback_bytes is not None:
+        # Only the observe-only status command supplies its own fresh frame.
+        if fallback_bytes:
             return self._store_screenshot_bytes(fallback_bytes)
-        return self.metadata.latest_screenshot_path
+        self.metadata.latest_screenshot_path = None
+        return None
 
     @staticmethod
     def _count_action_result_actions(result: EnhancedActionResult) -> int:
@@ -1423,6 +1456,8 @@ class ToolCallSessionRuntime:
             )
         ).lower()
 
+        if code == "post_action_evidence_failed":
+            return ExitReason.DEVICE_ERROR
         if code in {"max_turns_exceeded", "loop_detected"}:
             return ExitReason.MAX_ACTIONS_REACHED
         if code in {
@@ -1460,11 +1495,14 @@ class ToolCallSessionRuntime:
         for case in reversed(case_results):
             for step in reversed(
                 [
-                    *case.cleanup_step_results,
-                    *case.step_results,
                     *case.setup_step_results,
+                    *case.step_results,
+                    *case.cleanup_step_results,
                 ]
             ):
+                if step.evidence_failed:
+                    self.metadata.latest_screenshot_path = None
+                    return None
                 if step.screenshot_after:
                     try:
                         return self._promote_existing_screenshot(step.screenshot_after)

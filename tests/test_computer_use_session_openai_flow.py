@@ -22,9 +22,11 @@ pytest_plugins = ("tests.computer_use_session_support",)
 
 
 @pytest.mark.asyncio
-async def test_computer_use_session_uses_task_only_initial_request_before_screenshot_follow_up(
-    mock_client, mock_browser, session_settings
+@pytest.mark.parametrize("send_initial", [False, True])
+async def test_initial_request_preserves_explicit_screenshot_follow_up(
+    mock_client, mock_browser, session_settings, send_initial
 ):
+    session_settings.openai_cu_initial_screenshot = send_initial
     mock_client.responses.create.side_effect = [
         openai_response(
             "resp_1",
@@ -50,8 +52,22 @@ async def test_computer_use_session_uses_task_only_initial_request_before_screen
     initial_payload = mock_client.responses.create.await_args_list[0].kwargs
     assert initial_payload["model"] == "gpt-6.2-sol"
     assert initial_payload["tools"] == [{"type": "computer"}]
-    assert isinstance(initial_payload["input"], str)
-    assert "Check whether the filters panel is open." in initial_payload["input"]
+    if send_initial:
+        text, image = initial_payload["input"][0]["content"]
+        assert "Check whether the filters panel is open." in text["text"]
+        assert image == {
+            "type": "input_image",
+            "image_url": "data:image/png;base64,aW5pdGlhbF9wbmdfYnl0ZXM=",
+            "detail": "original",
+        }
+        assert "aW5pdGlhbF9" not in str(
+            session._sanitize_payload_for_log(initial_payload)
+        )
+    else:
+        assert isinstance(initial_payload["input"], str)
+        assert "Check whether the filters panel is open." in initial_payload["input"]
+    mock_browser.screenshot.assert_awaited_once()
+    mock_browser.wait.assert_not_awaited()
 
     follow_up_payload = mock_client.responses.create.await_args_list[1].kwargs
     assert follow_up_payload["previous_response_id"] == "resp_1"
@@ -62,6 +78,30 @@ async def test_computer_use_session_uses_task_only_initial_request_before_screen
         "image_url": "data:image/png;base64,ZmFrZV9wbmdfYnl0ZXM=",
         "detail": "original",
     }
+
+
+@pytest.mark.asyncio
+async def test_incomplete_call_prevents_dispatch_of_entire_batch(
+    mock_client, mock_browser, session_settings
+):
+    click = {"type": "click", "x": 1, "y": 2}
+    mock_client.responses.create.return_value = openai_response(
+        "partial",
+        [
+            openai_computer_call("first", click),
+            openai_computer_call("second", click, status="in_progress"),
+        ],
+    )
+    session = make_session(
+        mock_client=mock_client,
+        mock_browser=mock_browser,
+        session_settings=session_settings,
+    )
+    result = await session.run("Click", b"before", {})
+    assert result.terminal_failure_code == "incomplete_computer_call"
+    assert not result.actions
+    mock_browser.click.assert_not_awaited()
+    mock_client.responses.create.assert_awaited_once()
 
 
 @pytest.mark.asyncio

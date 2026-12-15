@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 from haindy.core.enhanced_types import ComputerToolTurn
+from haindy.monitoring import loop_timing
 
 from .types import ComputerUseExecutionError, GoogleFunctionCallEnvelope
 
@@ -17,7 +18,8 @@ ANTHROPIC_COMPUTER_TOOLSET_NAME = "computer"
 
 def encode_png_base64(data: bytes) -> str:
     """Encode PNG bytes to base64 string."""
-    return base64.b64encode(data).decode("utf-8")
+    with loop_timing.Phase("encode", image_bytes=len(data)):
+        return base64.b64encode(data).decode("utf-8")
 
 
 def normalize_response(response: Any) -> dict[str, Any]:
