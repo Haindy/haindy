@@ -39,6 +39,7 @@ from haindy.linux.controller import DesktopController
 from haindy.linux.screen_recorder import ScreenRecorder, ScreenRecorderError
 from haindy.mobile.controller import MobileController
 from haindy.mobile.ios_controller import IOSController
+from haindy.monitoring import loop_timing
 from haindy.monitoring.debug_logger import initialize_debug_logger
 from haindy.monitoring.logger import get_logger, get_run_id, setup_logging
 from haindy.monitoring.reporter import TestReporter
@@ -834,17 +835,20 @@ async def async_main(args: list[str] | None = None) -> int:
             )
         )
 
-        return await run_test(
-            requirements=requirements,
-            context_text=context_text,
-            output_dir=parsed_args.output,
-            report_format=parsed_args.format,
-            timeout=parsed_args.timeout,
-            max_steps=parsed_args.max_steps,
-            berserk=parsed_args.berserk,
-            record_override=parsed_args.record,
-            automation_backend=automation_backend,
-        )
+        with loop_timing.Command("batch", run_id=get_run_id()):
+            code = await run_test(
+                requirements=requirements,
+                context_text=context_text,
+                output_dir=parsed_args.output,
+                report_format=parsed_args.format,
+                timeout=parsed_args.timeout,
+                max_steps=parsed_args.max_steps,
+                berserk=parsed_args.berserk,
+                record_override=parsed_args.record,
+                automation_backend=automation_backend,
+            )
+            loop_timing.finish("success" if code == 0 else "failure")
+            return code
 
     parser.print_help()
     return 1

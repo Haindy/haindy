@@ -32,6 +32,7 @@ from haindy.core.types import (
     TestStatus,
     TestStep,
 )
+from haindy.monitoring import loop_timing
 from haindy.monitoring.debug_logger import get_debug_logger
 from haindy.monitoring.logger import get_logger
 from haindy.runtime.environment import (
@@ -1080,7 +1081,7 @@ Respond with JSON only:
         debug_logger = get_debug_logger()
         initial_screenshot = screenshot
         if initial_screenshot is None:
-            initial_screenshot = await self.automation_driver.screenshot()
+            initial_screenshot = await loop_timing.capture(self.automation_driver)
 
         environment_state_before = await self._capture_environment_state(
             initial_screenshot,
@@ -1170,21 +1171,23 @@ Respond with JSON only:
 
         duration_ms = (time.perf_counter() - start_ts) * 1000
 
-        artifact_frame = (
-            session_result.final_artifact_frame or session_result.final_visual_frame
-        )
-        after_screenshot = (
-            artifact_frame.image_bytes if artifact_frame is not None else None
-        )
-        if after_screenshot is None:
-            after_screenshot = await self.automation_driver.screenshot()
-        environment_state_after = await self._capture_environment_state(
-            after_screenshot,
-            debug_logger,
-            test_step.step_number,
-            "after",
-            visual_frame=artifact_frame,
-        )
+        # Provider patches are never caller evidence. A failed post-input
+        # capture is terminal, even if a previous provider round had a frame.
+        artifact_frame = session_result.final_artifact_frame
+        environment_state_after = None
+        if session_result.terminal_failure_code != "post_action_evidence_failed":
+            if artifact_frame is None or artifact_frame.kind != "keyframe":
+                artifact_frame = None
+                after_screenshot = await loop_timing.capture(self.automation_driver)
+            else:
+                after_screenshot = artifact_frame.image_bytes
+            environment_state_after = await self._capture_environment_state(
+                after_screenshot,
+                debug_logger,
+                test_step.step_number,
+                "after",
+                visual_frame=artifact_frame,
+            )
 
         if (
             interaction_mode == "execute"
@@ -1224,6 +1227,8 @@ Respond with JSON only:
             )
 
         success = execution_error is None
+        if session_result.terminal_failure_code:
+            loop_timing.action_failure(session_result.terminal_failure_code)
         if step_session is not None:
             step_session.has_computer_use_action = True
             step_session.response_ids.extend(
@@ -1284,7 +1289,9 @@ Respond with JSON only:
                 action_type="computer_use",
                 prompt=goal,
                 response=session_result.final_output or "",
-                screenshot_path=environment_state_after.screenshot_path,
+                screenshot_path=environment_state_after.screenshot_path
+                if environment_state_after
+                else None,
                 additional_context={
                     "test_case": context_lookup.get("test_case_id"),
                     "step_number": test_step.step_number,

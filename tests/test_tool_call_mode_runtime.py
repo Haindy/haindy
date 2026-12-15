@@ -196,6 +196,24 @@ def _make_action_result(
     )
 
 
+async def test_exploration_and_cli_use_the_same_current_frame(monkeypatch, tmp_path):
+    runtime = _make_runtime(monkeypatch, tmp_path)
+    result = _make_action_result("click", screenshot=b"after")
+    old = tmp_path / "old.png"
+    old.write_bytes(b"before")
+    result.environment_state_before.screenshot = b"before"
+    result.environment_state_after.screenshot_path = str(old)
+
+    data, path = await runtime._background_result_snapshot(result)
+    assert Path(path).read_bytes() == data == b"after"
+
+    result.environment_state_after = None
+    assert runtime._promote_result_screenshot(result) is None
+    assert runtime.metadata.latest_screenshot_path is None
+    with pytest.raises(RuntimeError, match="No current evidence"):
+        await runtime._background_result_snapshot(result)
+
+
 def test_runtime_maps_no_executable_action_to_agent_error(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,

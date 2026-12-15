@@ -48,6 +48,7 @@ _JSON_TO_FIELD: dict[str, str] = {
     "computer_use.vertex_project": "vertex_project",
     "computer_use.vertex_location": "vertex_location",
     "computer_use.safety_policy": "cu_safety_policy",
+    "computer_use.openai_initial_screenshot": "openai_cu_initial_screenshot",
     "computer_use.openai_transport": "openai_cu_transport",
     "computer_use.visual_mode": "cu_visual_mode",
     "computer_use.cartography_model": "cu_cartography_model",

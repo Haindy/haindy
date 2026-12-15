@@ -12,6 +12,7 @@ from .visual_state import (
     CartographyTarget,
     VisualBounds,
     VisualFrame,
+    attach_cartography,
     build_keyframe,
     build_patch,
     compute_diff_bounds,
@@ -74,6 +75,13 @@ class VisualStatePlanner:
         """Return the frame to send plus the current full keyframe state."""
         target_text = str(metadata.get("target") or "").strip()
         interaction_mode = str(metadata.get("interaction_mode") or "").strip().lower()
+        current_full = build_keyframe(screenshot_bytes, source="follow_up_capture")
+        if (
+            previous_keyframe
+            and previous_keyframe.screen_size != current_full.screen_size
+        ):
+            previous_keyframe = None
+            cartography = None
         matched_target = self._match_target(cartography, metadata)
         if skip_localization:
             localization_reason = None
@@ -86,12 +94,8 @@ class VisualStatePlanner:
                 turns_since_cartography_refresh=turns_since_cartography_refresh,
             )
         carried_cartography = None if localization_reason else cartography
-        current_full = build_keyframe(
-            screenshot_bytes,
-            source="follow_up_capture",
-            cartography=carried_cartography,
-        )
-        artifact_frame = current_full
+        if carried_cartography is not None:
+            current_full = attach_cartography(current_full, carried_cartography)
 
         if self.visual_mode != "keyframe_patch":
             self._log_visual_decision(
@@ -111,17 +115,11 @@ class VisualStatePlanner:
             )
             return VisualPlanResult(
                 visual_frame=current_full,
-                artifact_frame=artifact_frame,
+                artifact_frame=current_full,
                 current_keyframe=current_full,
                 request_localization=localization_reason is not None,
                 localization_reason=localization_reason,
             )
-
-        artifact_frame = self._build_artifact_frame(
-            screenshot_bytes=screenshot_bytes,
-            current_full=current_full,
-            matched_target=matched_target if localization_reason is None else None,
-        )
 
         force_keyframe_reason = self._resolve_keyframe_requirement(
             metadata=metadata,
@@ -149,7 +147,7 @@ class VisualStatePlanner:
             )
             return VisualPlanResult(
                 visual_frame=current_full,
-                artifact_frame=artifact_frame,
+                artifact_frame=current_full,
                 current_keyframe=current_full,
                 request_localization=localization_reason is not None,
                 localization_reason=localization_reason,
@@ -182,7 +180,7 @@ class VisualStatePlanner:
             )
             return VisualPlanResult(
                 visual_frame=current_full,
-                artifact_frame=artifact_frame,
+                artifact_frame=current_full,
                 current_keyframe=current_full,
             )
 
@@ -212,7 +210,7 @@ class VisualStatePlanner:
             )
             return VisualPlanResult(
                 visual_frame=current_full,
-                artifact_frame=artifact_frame,
+                artifact_frame=current_full,
                 current_keyframe=current_full,
             )
 
@@ -243,36 +241,8 @@ class VisualStatePlanner:
         )
         return VisualPlanResult(
             visual_frame=patch,
-            artifact_frame=artifact_frame,
+            artifact_frame=current_full,
             current_keyframe=current_full,
-        )
-
-    def _build_artifact_frame(
-        self,
-        *,
-        screenshot_bytes: bytes,
-        current_full: VisualFrame,
-        matched_target: CartographyTarget | None,
-    ) -> VisualFrame:
-        """Return the frame that should be persisted as evidence."""
-        if matched_target is None:
-            return current_full
-
-        expanded = expand_bounds(
-            matched_target.bounds,
-            screen_size=current_full.screen_size,
-            margin_ratio=self.patch_margin_ratio,
-        )
-        if expanded == current_full.bounds:
-            return current_full
-
-        return build_patch(
-            screenshot_bytes,
-            source_frame=current_full,
-            bounds=expanded,
-            diff_bounds=None,
-            target_bounds=matched_target.bounds,
-            source="artifact_target_patch",
         )
 
     def _resolve_keyframe_requirement(

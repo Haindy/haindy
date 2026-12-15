@@ -358,3 +358,77 @@ TCP port recorded in `daemon.port` instead of a Unix domain socket.
 If a Windows tool-call session fails to start, inspect
 `~/.haindy/sessions/<id>/logs/daemon.log` first and confirm the sibling
 `daemon.port` file was created.
+
+## Computer Use evidence and timing
+
+`HAINDY_ACTIONS_COMPUTER_TOOL_STABILIZATION_WAIT_MS` defaults to 2000.
+Existing overrides, including zero and the older example's 1000, are unchanged.
+A screenshot-only request skips stabilization. An explicit wait still runs.
+Test startup has its own delay. Replay retains a minimum 2000 ms delay after
+input and can wait again on a verifier's request.
+
+`HAINDY_OPENAI_CU_INITIAL_SCREENSHOT=true` (settings file
+`computer_use.openai_initial_screenshot`) uploads the available full PNG at
+original detail on the first OpenAI action request. This is opt-in because
+models can act immediately or still request another screenshot. The default
+is false. Unset the override and start a new session to return to task-only
+requests. Continuations keep their previous response IDs. See the [Responses
+integration guide](https://developers.openai.com/api/docs/guides/tools-computer-use-integration).
+
+Look for `loop_timing` in the session daemon log or JSON batch log. Group by
+`session_id` and `command_id`, then `task_run_id` when available. Model logs
+carry the same IDs in metadata. `model_turn_id` links attempts and dispatch,
+`action_id` distinguishes inputs in a batch and `capture_id` links an observation
+to subsequent image processing and promotion. IDs are local to the operation.
+A task-only request can have a local capture but zero uploaded images.
+
+- Use the `terminal` interval for end-to-end time. `accepted` ends at dispatch
+  for background work. For evidence availability use the final successful
+  `promote` (CLI) or `persist` (runner) offset plus elapsed time.
+- Stage durations overlap. Dispatch includes policy checks and explicit waits.
+  Capture includes driver-side encoding. The encode stage measures local base64
+  work. The provider interval measures the client call, including opaque SDK
+  retries. WebSocket exchanges are nested. Count provider attempts once.
+- Image counts include repeated history. Usage fields depend on the response.
+  Missing prices, SDK internals and application readiness are unknown. An
+  observed screen is not proof of persistence. A missing after-image stops
+  the action. Inspect the current screen before considering another input.
+- No additional screenshots are retained for timing. Existing session and
+  model logs can still contain private data. Share only aggregate measurements.
+
+### Reproduce the offline comparison
+
+Run from the candidate checkout with its development dependencies installed.
+Use the same Python version and machine for both revisions. The script runs
+five independent attempts per case, with an empty cache except seeded replay.
+It uses the real session handlers or TestRunner, fake PNG surfaces and
+scripted provider, planning and verdict boundaries. Background tasks reach
+terminal status. Wall times exclude real driver sleeps and network latency.
+
+```bash
+source .venv/bin/activate
+work=$(mktemp -d)
+git archive 0dc1167a896ad1140737fa0f4b189848a5050d79 | tar -x -C "$work"
+cp tests/benchmark_computer_use.py "$work/tests/"
+(
+  cd "$work"
+  python3 -m venv .venv
+  source .venv/bin/activate
+  .venv/bin/pip install -r requirements.lock
+  .venv/bin/pip install -e ".[dev]"
+  HAINDY_BENCH_OUTPUT="$work/base.jsonl" .venv/bin/pytest --no-cov tests/benchmark_computer_use.py
+)
+HAINDY_BENCH_OUTPUT="$work/head.jsonl" .venv/bin/pytest --no-cov tests/benchmark_computer_use.py
+python -m tests.benchmark_computer_use "$work/base.jsonl" "$work/head.jsonl"
+grep '"correct": false' "$work/base.jsonl"
+```
+
+The benchmark writes append-only rows. Use a fresh directory per comparison.
+A completed measurement may record an incorrect outcome. Check `correct` and
+the status, last turn, promoted image, and assessment fields. A is the initial
+screen, B the changed screen. A is expected for a no-op and failed save.
+Only matched correct successes contribute to latency percentiles. All attempts
+contribute to input errors, requests, image load and correctness. Peak memory
+covers traced Python allocations. Disk usage counts temporary fixture output.
+The screen-change-during-planning case is a known miss until local observation
+can detect a moved target. There is no continuous or idle sampling.

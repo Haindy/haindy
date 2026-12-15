@@ -284,6 +284,12 @@ Shared behavior:
 
 Execute a single direct interaction on the device. No outcome validation is performed. Maps directly to the Action Agent.
 
+The response uses the full post-action frame even when the provider saw a
+crop. If input ran but the screen could not be captured, `status` is
+`failure`, `meta.exit_reason` is `device_error`, and `screenshot_path` is
+`null`. The response identifies executed inputs and the unverified outcome.
+Exploration stops with an error before another assessment in this case.
+
 ```
 haindy act "<instruction>" --session <id> [--timeout <seconds>]
 ```

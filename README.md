@@ -107,6 +107,20 @@ Use `test` when the scenario is backed by written requirements, a test plan, wir
 
 For execute-mode commands such as `act`, HAINDY reports a failure if the computer-use provider returns no executable action for the requested step.
 
+`act` returns the full screen captured after the last input. A successful
+dispatch does not prove a change persisted. Check the image or use `test` for
+expected-result validation. If capture fails, the response reports which inputs
+ran and returns a null screenshot path. Inspect the screen before retrying.
+
+The stabilization delay defaults to 2,000 ms
+(`HAINDY_ACTIONS_COMPUTER_TOOL_STABILIZATION_WAIT_MS`). Screenshot requests skip
+that delay. Existing overrides, including 1,000 ms in older example files, still
+apply. To send a full image with the first OpenAI Computer Use request, set
+`computer_use.openai_initial_screenshot` in settings or
+`HAINDY_OPENAI_CU_INITIAL_SCREENSHOT=true`. This can avoid a screenshot round
+trip but adds an image upload even when the model would have acted directly.
+It is off by default. See the [benchmark and timing guide](docs/RUNBOOK.md#computer-use-evidence-and-timing).
+
 ### Session variables
 
 Store values your agent can reference across commands:

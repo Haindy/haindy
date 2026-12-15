@@ -9,10 +9,12 @@ from collections import deque
 from typing import TYPE_CHECKING, Any, cast
 
 from haindy.core.enhanced_types import ComputerToolTurn
+from haindy.monitoring import loop_timing
 from haindy.utils.model_logging import log_model_call_failure
 
 from .common import (
     _inject_context_metadata,
+    encode_png_base64,
     extract_assistant_text,
     extract_computer_call_actions,
     extract_computer_calls,
@@ -78,13 +80,20 @@ class OpenAIComputerUseMixin:
         goal = self._apply_openai_localization_guidance(goal, environment)
         goal = self._apply_interaction_mode_guidance(goal, metadata)
         goal = self._apply_localization_protocol_guidance(goal, metadata)
-        del initial_screenshot
+        send_initial = previous_response_id is None and getattr(
+            self._settings, "openai_cu_initial_screenshot", False
+        )
+        if send_initial:
+            self._prime_initial_visual_state_for_request(
+                initial_screenshot, source="initial_screenshot"
+            )
 
         request_payload = self._build_openai_action_request(
             goal=goal,
             metadata=metadata,
             model=model,
             previous_response_id=previous_response_id,
+            screenshot=initial_screenshot if send_initial else None,
         )
 
         response = await self._create_response(
@@ -157,6 +166,16 @@ class OpenAIComputerUseMixin:
 
             if not computer_calls:
                 break
+            if response_dict.get("status", "completed") != "completed" or any(
+                call.get("status", "completed") != "completed"
+                for call in computer_calls
+            ):
+                self._mark_terminal_failure(
+                    result=result,
+                    code="incomplete_computer_call",
+                    reason="OpenAI returned an incomplete computer call. No actions in this batch were dispatched.",
+                )
+                return result
 
             turn_counter += 1
             if turn_counter > self._settings.actions_computer_tool_max_turns:
@@ -227,28 +246,21 @@ class OpenAIComputerUseMixin:
 
                 processed_turns: list[ComputerToolTurn] = []
                 for action_index, turn in enumerate(turns, start=1):
-                    try:
-                        await self._execute_tool_action(
-                            turn=turn,
-                            metadata=metadata,
-                            turn_index=(turn_counter * 100) + action_index,
-                            normalized_coords=False,
-                            allow_unknown=False,
-                            environment=environment,
-                            cache_label=cache_label,
-                            cache_action=cache_action,
-                            use_cache=use_cache,
-                        )
-                    except Exception as exc:
-                        turn.status = "failed"
-                        turn.error_message = str(exc)
-                        logger.exception(
-                            "Computer Use action execution failed",
-                            extra={"call_id": turn.call_id},
-                        )
+                    await self._execute_tool_action(
+                        turn=turn,
+                        metadata=metadata,
+                        turn_index=(turn_counter * 100) + action_index,
+                        normalized_coords=False,
+                        allow_unknown=False,
+                        environment=environment,
+                        cache_label=cache_label,
+                        cache_action=cache_action,
+                        use_cache=use_cache,
+                    )
 
                     processed_turns.append(turn)
-                    result.actions.append(turn)
+                    if not self._record_action_result(result, turn):
+                        return result
                     metadata["_auto_confirmation_attempts"] = 0
 
                     if self._is_observe_only_policy_violation(turn):
@@ -314,8 +326,6 @@ class OpenAIComputerUseMixin:
 
             if stop_after_actions:
                 # Tool-call act mode: the coding agent handles validation.
-                # Skip the follow-up API call entirely -- action_agent will
-                # take a fresh screenshot from the driver.
                 # However, if the only actions this turn were screenshots,
                 # the model hasn't actually performed anything yet -- let it
                 # see the screen and respond with a real action first.
@@ -627,6 +637,7 @@ class OpenAIComputerUseMixin:
         metadata: dict[str, Any],
         model: str | None = None,
         previous_response_id: str | None = None,
+        screenshot: bytes | None = None,
     ) -> dict[str, Any]:
         """Build the payload for an OpenAI Computer Use action turn."""
         context_text = self._build_openai_goal_input(goal, metadata)
@@ -635,16 +646,21 @@ class OpenAIComputerUseMixin:
             "model": model or self._openai_model,
             "tools": [{"type": "computer"}],
         }
-        if previous_response_id is None:
+        if previous_response_id is None and not screenshot:
             payload["input"] = context_text
         else:
-            payload["previous_response_id"] = previous_response_id
-            payload["input"] = [
-                {
-                    "role": "user",
-                    "content": [{"type": "input_text", "text": context_text}],
-                }
-            ]
+            content = [{"type": "input_text", "text": context_text}]
+            if previous_response_id is not None:
+                payload["previous_response_id"] = previous_response_id
+            elif screenshot:
+                content.append(
+                    {
+                        "type": "input_image",
+                        "image_url": f"data:image/png;base64,{encode_png_base64(screenshot)}",
+                        "detail": "original",
+                    }
+                )
+            payload["input"] = [{"role": "user", "content": content}]
 
         safety_identifier = metadata.get("safety_identifier")
         if safety_identifier:
@@ -754,17 +770,22 @@ class OpenAIComputerUseMixin:
                 },
             )
 
+        loop_timing.begin_turn()
         transport = getattr(self, "_openai_transport", None)
         if transport is None:
             try:
-                response = await client.responses.create(**payload)
+                with loop_timing.request("openai", payload, 1) as event:
+                    response = await client.responses.create(**payload)
+                    event.update(loop_timing.usage(response))
             except Exception as exc:
                 await _log_failure(exc, attempt_number=1, transport_name="client")
                 raise
             await _log_success(response, attempt_number=1, transport_name="client")
             return response
         try:
-            response = await transport.request(payload)
+            with loop_timing.request("openai", payload, 1) as event:
+                response = await transport.request(payload)
+                event.update(loop_timing.usage(response))
         except Exception as exc:
             await _log_failure(
                 exc,
@@ -783,7 +804,9 @@ class OpenAIComputerUseMixin:
             fallback_transport = OpenAIResponsesHTTPTransport(client)
             self._openai_transport = fallback_transport
             try:
-                response = await fallback_transport.request(payload)
+                with loop_timing.request("openai", payload, 2) as event:
+                    response = await fallback_transport.request(payload)
+                    event.update(loop_timing.usage(response))
             except Exception as fallback_exc:
                 await _log_failure(
                     fallback_exc,

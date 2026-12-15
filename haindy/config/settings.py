@@ -174,6 +174,7 @@ SETTINGS_ENV_VARS: dict[str, str] = {
     "vertex_location": "HAINDY_VERTEX_LOCATION",
     "cu_safety_policy": "HAINDY_CU_SAFETY_POLICY",
     "openai_cu_transport": "HAINDY_OPENAI_CU_TRANSPORT",
+    "openai_cu_initial_screenshot": "HAINDY_OPENAI_CU_INITIAL_SCREENSHOT",
     "cu_visual_mode": "HAINDY_CU_VISUAL_MODE",
     "cu_cartography_model": "HAINDY_CU_CARTOGRAPHY_MODEL",
     "cu_keyframe_max_turns": "HAINDY_CU_KEYFRAME_MAX_TURNS",
@@ -840,6 +841,10 @@ class Settings(BaseModel):
         default="responses_websocket",
         description="Transport for OpenAI computer-use requests",
     )
+    openai_cu_initial_screenshot: bool = Field(
+        default=False,
+        description="Include an available full screenshot on the first OpenAI computer-use request",
+    )
     cu_visual_mode: str = Field(
         default="keyframe_patch",
         description="Visual-state strategy for computer-use follow-up screenshots",
@@ -884,7 +889,7 @@ class Settings(BaseModel):
         default=2000,
         ge=0,
         le=10000,
-        description="Delay after executing an action before capturing the next screenshot",
+        description="Delay after executed actions except pure screenshot requests",
     )
     actions_computer_tool_fail_fast_on_safety: bool = Field(
         default=True,

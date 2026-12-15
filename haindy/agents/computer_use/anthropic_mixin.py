@@ -16,6 +16,7 @@ else:
     _AsyncAnthropic = _AsyncAnthropicType
 
 from haindy.core.enhanced_types import ComputerToolTurn
+from haindy.monitoring import loop_timing
 from haindy.utils.model_logging import log_model_call_failure
 
 from .common import (
@@ -78,7 +79,9 @@ class AnthropicComputerUseMixin:
         # Cartography/localization is not used for Anthropic CU: the model
         # navigates from the full-screen screenshot directly without needing
         # to emit a JSON coordinate map.
-        screenshot = initial_screenshot or await self._automation_driver.screenshot()
+        screenshot = initial_screenshot or await loop_timing.capture(
+            self._automation_driver
+        )
         self._prime_initial_visual_state_for_request(
             screenshot,
             source="initial_screenshot",
@@ -187,25 +190,17 @@ class AnthropicComputerUseMixin:
                 if self._should_abort_on_safety(turn, result):
                     return result
 
-                try:
-                    await self._execute_tool_action(
-                        turn=turn,
-                        metadata=metadata,
-                        turn_index=turn_counter + 1,
-                        normalized_coords=False,
-                        allow_unknown=False,
-                        environment=environment,
-                        cache_label=cache_label,
-                        cache_action=cache_action,
-                        use_cache=use_cache,
-                    )
-                except Exception as exc:
-                    turn.status = "failed"
-                    turn.error_message = str(exc)
-                    logger.exception(
-                        "Computer Use action execution failed (anthropic)",
-                        extra={"call_id": turn.call_id},
-                    )
+                await self._execute_tool_action(
+                    turn=turn,
+                    metadata=metadata,
+                    turn_index=turn_counter + 1,
+                    normalized_coords=False,
+                    allow_unknown=False,
+                    environment=environment,
+                    cache_label=cache_label,
+                    cache_action=cache_action,
+                    use_cache=use_cache,
+                )
 
                 self._update_last_pointer_position(turn)
                 # _last_pointer_position is now in device-space but
@@ -222,7 +217,8 @@ class AnthropicComputerUseMixin:
                         from_size=original_size,
                         to_size=api_size,
                     )
-                result.actions.append(turn)
+                if not self._record_action_result(result, turn):
+                    return result
                 executed_turns.append(turn)
 
                 if self._is_observe_only_policy_violation(turn):
@@ -661,8 +657,11 @@ class AnthropicComputerUseMixin:
         if hasattr(client, "messages"):
             create_call = getattr(client.messages, "create", None)
             if callable(create_call):
+                loop_timing.begin_turn()
                 try:
-                    response = await create_call(**payload)
+                    with loop_timing.request("anthropic", payload) as event:
+                        response = await create_call(**payload)
+                        event.update(loop_timing.usage(response))
                 except Exception as exc:
                     await _log_failure(exc)
                     raise

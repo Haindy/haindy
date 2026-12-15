@@ -10,6 +10,7 @@ from uuid import uuid4
 
 from haindy.agents.action_agent import ActionAgentStepSession
 from haindy.core.types import ActionInstruction, ActionType, TestStep
+from haindy.monitoring import loop_timing
 from haindy.runtime.environment import (
     normalize_automation_backend,
     normalize_runtime_environment_name,
@@ -208,7 +209,9 @@ class TestRunnerExecutor:
 
             screenshot = request.screenshot
             if screenshot is None:
-                screenshot = await self._automation_driver.screenshot()
+                screenshot = await loop_timing.capture(self._automation_driver)
+            if self._artifacts is not None:
+                self._artifacts.invalidate_latest_snapshot()
             result = await self._action_agent.execute_action(
                 test_step=action_step,
                 test_context=test_context,
@@ -276,24 +279,19 @@ class TestRunnerExecutor:
                 action_data["screenshots"]["before"] = (
                     result.environment_state_before.screenshot_path
                 )
-            if (
-                result.environment_state_after
-                and result.environment_state_after.screenshot_path
-            ):
-                action_data["screenshots"]["after"] = (
-                    result.environment_state_after.screenshot_path
-                )
-            if (
-                self._artifacts is not None
-                and result.environment_state_after
-                and result.environment_state_after.screenshot is not None
-                and result.environment_state_after.screenshot_path
-            ):
-                self._artifacts.update_latest_snapshot(
-                    result.environment_state_after.screenshot,
-                    result.environment_state_after.screenshot_path,
-                    f"action_{step.step_number}_after",
-                )
+            after = result.environment_state_after
+            if after is not None:
+                path = after.screenshot_path
+                if self._artifacts is not None and after.screenshot is not None:
+                    origin = f"action_{step.step_number}_after"
+                    path = path or str(
+                        self._artifacts.save_screenshot(after.screenshot, origin)
+                    )
+                    self._artifacts.update_latest_snapshot(
+                        after.screenshot, path, origin
+                    )
+                if path:
+                    action_data["screenshots"]["after"] = path
 
             success = (result.validation.valid if result.validation else False) and (
                 result.execution.success if result.execution else False
@@ -306,8 +304,9 @@ class TestRunnerExecutor:
             compatibility_result = {
                 "success": success,
                 "action_type": action_type,
+                "terminal_failure_code": result.terminal_failure_code,
                 "target": action.get("target", ""),
-                "outcome": outcome,
+                "outcome": result.terminal_failure_reason or outcome,
                 "confidence": (
                     result.ai_analysis.confidence if result.ai_analysis else 0.0
                 ),

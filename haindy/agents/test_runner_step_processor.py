@@ -15,6 +15,7 @@ from haindy.agents.test_runner_interpreter import (
     TestRunnerInterpreter,
 )
 from haindy.core.types import StepResult, TestCase, TestCaseResult, TestStatus, TestStep
+from haindy.monitoring import loop_timing
 from haindy.monitoring.logger import get_logger
 from haindy.runtime.execution_replay_service import (
     ExecutionReplayService,
@@ -278,6 +279,9 @@ class TestRunnerStepProcessor:
                             }
                         )
 
+                        if step_result.evidence_failed:
+                            forced_blocker_reason = action_result["error"]
+                            break
                         if forced_blocker_reason is None:
                             error_text = action_result.get("error")
                             if not error_text:
@@ -325,12 +329,16 @@ class TestRunnerStepProcessor:
 
                     latest_after = runner._artifacts.latest_screenshot_bytes
                     latest_after_path = runner._artifacts.latest_screenshot_path
-                    if latest_after is not None and latest_after_path is not None:
+                    if step_result.evidence_failed:
+                        screenshot_after = None
+                        step_result.screenshot_after = None
+                    elif latest_after is not None and latest_after_path is not None:
                         screenshot_after = latest_after
                         step_result.screenshot_after = latest_after_path
                     else:
                         if runner.automation_driver:
-                            await asyncio.sleep(1)
+                            with loop_timing.Phase("after_wait", requested_ms=1000):
+                                await asyncio.sleep(1)
                         after_capture = (
                             await runner._artifacts.capture_test_step_screenshot(
                                 test_case=test_case,
@@ -371,8 +379,8 @@ class TestRunnerStepProcessor:
                                 "awaiting_step_reflection",
                                 agent=f"computer_use.{step_session.provider}.step_reflection",
                             )
-                            validation_result = (
-                                await runner.action_agent.validate_step_with_session(
+                            with loop_timing.Phase("validate") as event:
+                                validation_result = await runner.action_agent.validate_step_with_session(
                                     step_session=step_session,
                                     test_case=test_case,
                                     step=step,
@@ -380,8 +388,8 @@ class TestRunnerStepProcessor:
                                     execution_history=execution_history,
                                     next_test_case=next_test_case,
                                 )
-                            )
-                            verification = validation_result.verification
+                                verification = validation_result.verification
+                                event["passed"] = verification.get("verdict") == "PASS"
                             runner._current_step_data["verification_mode"] = (
                                 "action_agent_session"
                             )
@@ -400,15 +408,17 @@ class TestRunnerStepProcessor:
                                 "verifying",
                                 agent="test_runner.verify_step",
                             )
-                            verification = await runner._verify_expected_outcome(
-                                test_case=test_case,
-                                step=step,
-                                action_results=action_results,
-                                screenshot_before=screenshot_before,
-                                screenshot_after=screenshot_after,
-                                execution_history=execution_history,
-                                next_test_case=next_test_case,
-                            )
+                            with loop_timing.Phase("validate") as event:
+                                verification = await runner._verify_expected_outcome(
+                                    test_case=test_case,
+                                    step=step,
+                                    action_results=action_results,
+                                    screenshot_before=screenshot_before,
+                                    screenshot_after=screenshot_after,
+                                    execution_history=execution_history,
+                                    next_test_case=next_test_case,
+                                )
+                                event["passed"] = verification.get("verdict") == "PASS"
                             runner._current_step_data["verification_mode"] = "ai"
 
                         runner._current_step_data["verification_result"] = verification
@@ -462,6 +472,7 @@ class TestRunnerStepProcessor:
 
                 if (
                     verification["verdict"] == "PASS"
+                    or step_result.evidence_failed
                     or not plan_cache_hit
                     or attempt >= 2
                 ):
@@ -571,7 +582,9 @@ class TestRunnerStepProcessor:
                 or step_result.actual_result
                 or "step_finished",
             )
-            if (
+            if step_result.evidence_failed:
+                runner._artifacts.invalidate_latest_snapshot()
+            elif (
                 step_result.screenshot_after is None
                 and screenshot_after is None
                 and screenshot_before is not None
@@ -810,7 +823,9 @@ class TestRunnerStepProcessor:
             runner._current_step_actions = []
         runner._current_step_actions.append(replay_result.action_record)
         step_result.actions_performed = replay_result.actions_performed
-        runner._current_step_data["verification_mode"] = "ai"
+        runner._current_step_data["verification_mode"] = (
+            "runner_short_circuit" if step_result.evidence_failed else "ai"
+        )
         runner._current_step_data["replay_validation_wait_spent_ms"] = (
             replay_result.replay_validation_wait_spent_ms
         )

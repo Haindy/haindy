@@ -9,13 +9,15 @@ import time
 from typing import TYPE_CHECKING, Any
 
 from haindy.core.enhanced_types import ComputerToolTurn
+from haindy.monitoring import loop_timing
 
 from .common import (
     encode_png_base64,
     normalize_coordinates,
     normalize_key_sequence,
 )
-from .types import ComputerUseExecutionError
+from .types import ComputerUseExecutionError, ComputerUseSessionResult
+from .visual_state import VisualFrame, build_keyframe
 
 logger = logging.getLogger("haindy.agents.computer_use.session")
 
@@ -25,6 +27,11 @@ if TYPE_CHECKING:
 
 class ComputerUseActionMixin:
     """Action execution helpers for provider loops."""
+
+    # Only the active turn on this driver can publish a full frame. A call
+    # ID can span multiple actions and a content hash can repeat across them.
+    _active_turn: ComputerToolTurn | None = None
+    _turn_frame: VisualFrame | None = None
 
     async def _execute_tool_action(
         self: _ComputerUseSession,
@@ -38,6 +45,97 @@ class ComputerUseActionMixin:
         cache_action: str = "click",
         use_cache: bool = True,
     ) -> None:
+        """Dispatch once and publish evidence only after dispatch returns."""
+        driver = self._automation_driver
+        self._active_turn = turn
+        self._turn_frame = None
+        turn.metadata["action_id"] = loop_timing.begin_action()
+        turn.metadata["model_turn_id"] = loop_timing.correlation().get("model_turn_id")
+        capture_clipboard = False
+        start = time.perf_counter()
+        try:
+            with loop_timing.Phase("dispatch") as event:
+                capture_clipboard = await self._dispatch_tool_action(
+                    turn,
+                    metadata,
+                    normalized_coords,
+                    allow_unknown,
+                    environment,
+                    cache_label,
+                    cache_action,
+                    use_cache,
+                )
+                event["status"] = turn.status
+                event["observation_only"] = turn.action_type == "screenshot"
+                event["viewport"] = turn.metadata.get("resolution")
+        except Exception as exc:
+            turn.status = "failed"
+            turn.error_message = str(exc)
+            logger.exception("Computer Use action execution failed")
+        turn.latency_ms = (time.perf_counter() - start) * 1000
+        try:
+            if turn.status == "executed":
+                if turn.action_type != "screenshot":
+                    await self._post_action_wait()
+                if capture_clipboard:
+                    clipboard_text = await self._maybe_read_clipboard(turn)
+                    if clipboard_text is not None:
+                        turn.metadata["clipboard_text"] = clipboard_text
+            if self._automation_driver is not driver or self._active_turn is not turn:
+                raise ComputerUseExecutionError(
+                    "Action or surface changed during dispatch"
+                )
+            await self._record_turn_snapshot(turn, metadata, turn_index)
+        except Exception as exc:
+            # Delivery and observation are distinct. Never invite the model
+            # to repeat an input just because its evidence was unavailable.
+            turn.metadata["evidence_error"] = type(exc).__name__
+            if self._active_turn is turn:
+                self._turn_frame = None
+
+    def _record_action_result(
+        self: _ComputerUseSession,
+        result: ComputerUseSessionResult,
+        turn: ComputerToolTurn,
+    ) -> bool:
+        """Return whether the provider may continue after this action."""
+        result.actions.append(turn)
+        result.final_visual_frame = None
+        result.final_artifact_frame = None
+        if (
+            self._active_turn is turn
+            and self._turn_frame is not None
+            and "evidence_error" not in turn.metadata
+        ):
+            result.final_artifact_frame = self._turn_frame
+            return True
+
+        executed = [
+            item.action_type
+            for item in result.actions
+            if item.status == "executed" and item.action_type != "screenshot"
+        ]
+        summary = (
+            "Executed " + ", ".join(executed) if executed else "No input confirmed"
+        )
+        self._mark_terminal_failure(
+            result=result,
+            code="post_action_evidence_failed",
+            reason=f"{summary}. Could not capture the current screen to verify the result. Stopped without retrying.",
+        )
+        return False
+
+    async def _dispatch_tool_action(
+        self: _ComputerUseSession,
+        turn: ComputerToolTurn,
+        metadata: dict[str, Any],
+        normalized_coords: bool = False,
+        allow_unknown: bool = False,
+        environment: str = "browser",
+        cache_label: str | None = None,
+        cache_action: str = "click",
+        use_cache: bool = True,
+    ) -> bool:
         """Execute a single Computer Use tool action via the automation driver."""
         action = turn.parameters or {}
         raw_action_type = action.get("type") or turn.action_type
@@ -45,7 +143,6 @@ class ComputerUseActionMixin:
         if action_type and action_type != raw_action_type:
             turn.metadata["normalized_action_type"] = action_type
             turn.action_type = action_type
-        start = time.perf_counter()
 
         (
             viewport_width,
@@ -526,7 +623,7 @@ class ComputerUseActionMixin:
                                 await self._automation_driver.press_key("enter")
                             turn.metadata.update({"x": x, "y": y})
                             turn.status = "executed"
-                            return
+                            return False
                     tap_count = (
                         3 if (clear_before and environment == "mobile_adb") else 1
                     )
@@ -721,11 +818,13 @@ class ComputerUseActionMixin:
                         raise ComputerUseExecutionError(
                             "Wait action requires a positive duration."
                         )
-                    await self._automation_driver.wait(duration)
+                    with loop_timing.Phase("explicit_wait", requested_ms=duration):
+                        await self._automation_driver.wait(duration)
                     turn.metadata["duration_ms"] = duration
                     turn.status = "executed"
                 elif action_type == "wait_5_seconds":
-                    await self._automation_driver.wait(5000)
+                    with loop_timing.Phase("explicit_wait", requested_ms=5000):
+                        await self._automation_driver.wait(5000)
                     turn.metadata["duration_ms"] = 5000
                     turn.status = "executed"
                 elif action_type == "go_back":
@@ -795,15 +894,7 @@ class ComputerUseActionMixin:
                 except Exception:
                     logger.debug("Failed to invalidate coordinate cache", exc_info=True)
             raise
-        finally:
-            turn.latency_ms = (time.perf_counter() - start) * 1000
-            if turn.status == "executed":
-                await self._post_action_wait()
-            if capture_clipboard_after_action and turn.status == "executed":
-                clipboard_text = await self._maybe_read_clipboard(turn)
-                if clipboard_text is not None:
-                    turn.metadata["clipboard_text"] = clipboard_text
-            await self._record_turn_snapshot(turn, metadata, turn_index)
+        return capture_clipboard_after_action
 
     async def _record_turn_snapshot(
         self: _ComputerUseSession,
@@ -812,7 +903,20 @@ class ComputerUseActionMixin:
         turn_index: int,
     ) -> None:
         """Capture screenshot and update metadata after action execution."""
-        screenshot_bytes = await self._automation_driver.screenshot()
+        driver = self._automation_driver
+        started = time.monotonic_ns()
+        screenshot_bytes = await loop_timing.capture(driver)
+        if not screenshot_bytes:
+            raise ComputerUseExecutionError("Empty screenshot")
+        with loop_timing.Phase("full_frame") as event:
+            frame = build_keyframe(screenshot_bytes, source="turn_capture")
+            event["image_size"] = frame.screen_size
+        current_url = await self._maybe_get_current_url()
+        if self._active_turn is not turn or self._automation_driver is not driver:
+            raise ComputerUseExecutionError(
+                "Capture superseded by another action or surface"
+            )
+        self._turn_frame = frame
         turn.screenshot_path = self._save_turn_screenshot(
             screenshot_bytes,
             suffix=f"{turn.action_type}_{turn_index}",
@@ -822,7 +926,11 @@ class ComputerUseActionMixin:
         turn.metadata.update(
             {
                 "screenshot_base64": encode_png_base64(screenshot_bytes),
-                "current_url": await self._maybe_get_current_url(),
+                "current_url": current_url,
+                "capture_started_ns": started,
+                "capture_id": loop_timing.correlation().get("capture_id"),
+                "image_size": frame.screen_size,
+                "frame_id": frame.frame_id,
             }
         )
 

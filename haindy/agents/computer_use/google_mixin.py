@@ -19,6 +19,7 @@ else:
     genai = _genai
 
 from haindy.core.enhanced_types import ComputerToolTurn
+from haindy.monitoring import loop_timing
 from haindy.runtime.environment import runtime_environment_spec
 from haindy.utils.model_logging import log_model_call_failure
 
@@ -189,7 +190,7 @@ class GoogleComputerUseMixin:
             initial_screenshot if include_screenshot and initial_screenshot else None
         )
         if include_screenshot and request_screenshot is None:
-            request_screenshot = await self._automation_driver.screenshot()
+            request_screenshot = await loop_timing.capture(self._automation_driver)
         if include_screenshot:
             self._prime_initial_visual_state_for_request(
                 request_screenshot,
@@ -438,27 +439,20 @@ class GoogleComputerUseMixin:
                         current_interaction_id=current_interaction_id,
                     )
 
-                try:
-                    await self._execute_tool_action(
-                        turn=turn,
-                        metadata=metadata,
-                        turn_index=turn_counter + 1,
-                        normalized_coords=True,
-                        allow_unknown=False,
-                        environment=environment,
-                        cache_label=cache_label,
-                        cache_action=cache_action,
-                        use_cache=use_cache,
-                    )
-                except Exception as exc:
-                    turn.status = "failed"
-                    turn.error_message = str(exc)
-                    logger.exception(
-                        "Computer Use action execution failed (google)",
-                        extra={"call_id": turn.call_id},
-                    )
+                await self._execute_tool_action(
+                    turn=turn,
+                    metadata=metadata,
+                    turn_index=turn_counter + 1,
+                    normalized_coords=True,
+                    allow_unknown=False,
+                    environment=environment,
+                    cache_label=cache_label,
+                    cache_action=cache_action,
+                    use_cache=use_cache,
+                )
 
-                result.actions.append(turn)
+                if not self._record_action_result(result, turn):
+                    return result
                 executed_turns.append(turn)
 
                 if self._is_observe_only_policy_violation(turn):
@@ -557,8 +551,6 @@ class GoogleComputerUseMixin:
             if executed_turns:
                 if stop_after_actions:
                     # Tool-call act mode: the coding agent handles validation.
-                    # Skip the follow-up API call entirely — action_agent will
-                    # take a fresh screenshot from the driver.
                     break
                 (
                     response,
@@ -1400,13 +1392,20 @@ class GoogleComputerUseMixin:
                 },
             )
 
+        loop_timing.begin_turn()
         while True:
             attempt_number = transport_retry_count + 1
             try:
-                if api_surface == "interactions":
-                    response = await _call_interactions()
-                else:
-                    response = await self._invoke_google_request(_call_generate_content)
+                with loop_timing.request(
+                    "google", payload, attempt_number + safety_retry_count
+                ) as event:
+                    if api_surface == "interactions":
+                        response = await _call_interactions()
+                    else:
+                        response = await self._invoke_google_request(
+                            _call_generate_content
+                        )
+                    event.update(loop_timing.usage(response))
             except Exception as exc:
                 payload_summary = self._summarize_google_payload_for_log(payload)
                 if transport_retry_count >= len(
@@ -1438,7 +1437,8 @@ class GoogleComputerUseMixin:
                         "payload_summary": payload_summary,
                     },
                 )
-                await self._sleep_google_retry(delay_seconds)
+                with loop_timing.Phase("retry_wait", requested_ms=delay_seconds * 1000):
+                    await self._sleep_google_retry(delay_seconds)
                 continue
 
             response_dict = normalize_response(response)
@@ -1463,7 +1463,8 @@ class GoogleComputerUseMixin:
                     "delay_seconds": delay_seconds,
                 },
             )
-            await self._sleep_google_retry(delay_seconds)
+            with loop_timing.Phase("retry_wait", requested_ms=delay_seconds * 1000):
+                await self._sleep_google_retry(delay_seconds)
 
     async def _invoke_google_request(self: _ComputerUseSession, call: Any) -> Any:
         """Run a synchronous Google client request off the event loop."""
