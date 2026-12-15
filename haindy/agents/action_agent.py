@@ -13,6 +13,7 @@ from typing import Any
 from openai import AsyncOpenAI
 
 from haindy.agents.computer_use import ComputerUseExecutionError, ComputerUseSession
+from haindy.agents.computer_use.primitives import authorize
 from haindy.config.settings import get_settings
 from haindy.core.coordinate_cache import CoordinateCache
 from haindy.core.driver_actions import DriverActionError, normalize_driver_action
@@ -694,6 +695,8 @@ Respond with JSON only:
         self,
         debug_logger: Any,
         environment: str,
+        *,
+        local: bool = False,
     ) -> ComputerUseSession:
         """Create a Computer Use session bound to the current driver/client."""
         if not self.automation_driver:
@@ -701,7 +704,9 @@ Respond with JSON only:
 
         provider = str(getattr(self.settings, "cu_provider", "")).strip().lower()
         model_override = self._computer_use_model if provider == "openai" else None
-        client = self._get_openai_client() if provider == "openai" else None
+        client = (
+            self._get_openai_client() if provider == "openai" and not local else None
+        )
 
         cache = self._coordinate_cache
         if hasattr(self.automation_driver, "coordinate_cache"):
@@ -1079,6 +1084,20 @@ Respond with JSON only:
             )
 
         debug_logger = get_debug_logger()
+        primitive = None
+        if (
+            stop_after_actions
+            and step_session is None
+            and screenshot is None
+            and instruction.action_type
+            in {ActionType.KEY_PRESS, ActionType.SCROLL_TO_ELEMENT}
+        ):
+            primitive = authorize(
+                test_step.description,
+                self.automation_driver,
+                self.settings,
+                test_context,
+            )
         initial_screenshot = screenshot
         if initial_screenshot is None:
             initial_screenshot = await loop_timing.capture(self.automation_driver)
@@ -1120,6 +1139,7 @@ Respond with JSON only:
             else self._new_computer_use_session(
                 debug_logger,
                 environment=environment,
+                local=primitive is not None,
             )
         )
 
@@ -1141,7 +1161,12 @@ Respond with JSON only:
 
         start_ts = time.perf_counter()
         try:
-            if step_session is not None and step_session.provider in {
+            if primitive is not None:
+                session_result = await session.run_primitive(
+                    primitive, initial_screenshot, session_metadata
+                )
+                record_driver_actions = True
+            elif step_session is not None and step_session.provider in {
                 "openai",
                 "google",
             }:

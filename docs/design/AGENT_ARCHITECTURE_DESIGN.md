@@ -197,6 +197,30 @@ single display, and spaced on-demand PNG reads for mobile. Other desktop
 combinations keep single capture and the configured delay. Turning local
 observation off restores the original behavior for new sessions.
 
+#### Explicit input and interruptible control
+
+A direct `act` may opt in to an exact grammar for navigation keys and
+vertical scrolling. Only an unmodified literal instruction in execute mode,
+on a supported focused surface with local observation, is eligible. Bind
+the input to the original focus, device and planning image. Recheck all
+three under the observation owner. Feed one authorized turn through the
+same constraints, dispatch, evidence and driver action recording as a
+model turn. Do not replan after a failed preflight or uncertain dispatch.
+Keep natural language, other surfaces, restricted policies, interpolated
+instructions and test verdicts on their existing paths.
+
+For streamed responses, prepare data locally while waiting. The completed
+response is the only authority for calls. Reject failed, incomplete or
+duplicate output before dispatch. Preserve provider call IDs and safety
+acknowledgements. Discard a cancelled connection and any queued output.
+
+Keep the realtime experiment outside ordinary CLI sessions. A generated
+screen and an explicit typed command or synthesized speech fixture go to
+the public API only on request. The operator can stop, redirect or resume.
+Invalidate pending work before cancellation, release held inputs and
+observe anew on resume. The pilot may operate the fixture only. A bounded
+visual classifier has no input or verdict authority.
+
 #### Safety & Observation Modes
 - **Execute Mode** – Used for interaction steps. All stateful actions are permitted unless blocked by domain policy. The agent injects reminders that the model must perform the action without pausing for approval.
 - **Observe-Only Mode** – Applied automatically to assertion steps. Only passive actions (`screenshot`, `wait`, `scroll`) are allowed; any attempt to click or type is rejected and logged as policy violations.

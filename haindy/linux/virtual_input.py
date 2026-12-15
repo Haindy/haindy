@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import shutil
 from asyncio import subprocess as aio_subprocess
@@ -320,15 +321,17 @@ class VirtualInput:
         for mc in modifier_codes:
             self._ui.write(ecodes.EV_KEY, mc, 1)
             self._ui.syn()
-        for _ in range(max(click_count, 1)):
-            self._ui.write(ecodes.EV_KEY, code, 1)
-            self._ui.syn()
-            self._ui.write(ecodes.EV_KEY, code, 0)
-            self._ui.syn()
-            await asyncio.sleep(0.02)
-        for mc in reversed(modifier_codes):
-            self._ui.write(ecodes.EV_KEY, mc, 0)
-            self._ui.syn()
+        try:
+            for _ in range(max(click_count, 1)):
+                self._ui.write(ecodes.EV_KEY, code, 1)
+                self._ui.syn()
+                self._ui.write(ecodes.EV_KEY, code, 0)
+                self._ui.syn()
+                await asyncio.sleep(0.02)
+        finally:
+            for mc in reversed(modifier_codes):
+                self._ui.write(ecodes.EV_KEY, mc, 0)
+                self._ui.syn()
 
     async def drag(
         self, start: tuple[int, int], end: tuple[int, int], steps: int = 1
@@ -345,18 +348,19 @@ class VirtualInput:
         self._ui.write(ecodes.EV_KEY, ecodes.BTN_LEFT, 1)
         self._ui.syn()
 
-        for step in range(max(steps, 1)):
-            progress = (step + 1) / max(steps, 1)
-            x = int(start_x + (end_x - start_x) * progress)
-            y = int(start_y + (end_y - start_y) * progress)
-            self._ui.write(ecodes.EV_ABS, ecodes.ABS_X, x)
-            self._ui.write(ecodes.EV_ABS, ecodes.ABS_Y, y)
+        try:
+            for step in range(max(steps, 1)):
+                progress = (step + 1) / max(steps, 1)
+                x = int(start_x + (end_x - start_x) * progress)
+                y = int(start_y + (end_y - start_y) * progress)
+                self._ui.write(ecodes.EV_ABS, ecodes.ABS_X, x)
+                self._ui.write(ecodes.EV_ABS, ecodes.ABS_Y, y)
+                self._ui.syn()
+                self._last_x, self._last_y = x, y
+                await asyncio.sleep(0.01)
+        finally:
+            self._ui.write(ecodes.EV_KEY, ecodes.BTN_LEFT, 0)
             self._ui.syn()
-            await asyncio.sleep(0.01)
-
-        self._ui.write(ecodes.EV_KEY, ecodes.BTN_LEFT, 0)
-        self._ui.syn()
-        self._last_x, self._last_y = end_x, end_y
 
     async def scroll(self, x: int = 0, y: int = 0) -> None:
         """Scroll by pixel deltas using wheel events."""
@@ -400,11 +404,13 @@ class VirtualInput:
             self._write_key_event(code, 1)
         self._write_key_event(primary, 1)
         self._ui.syn()
-        await asyncio.sleep(max(self._key_delay, 0.01))
-        self._write_key_event(primary, 0)
-        for code in reversed(modifiers):
-            self._write_key_event(code, 0)
-        self._ui.syn()
+        try:
+            await asyncio.sleep(max(self._key_delay, 0.01))
+        finally:
+            self._write_key_event(primary, 0)
+            for code in reversed(modifiers):
+                self._write_key_event(code, 0)
+            self._ui.syn()
 
     async def wait(self, milliseconds: int) -> None:
         await asyncio.sleep(milliseconds / 1000.0)
@@ -504,7 +510,21 @@ class VirtualInput:
             stdout=aio_subprocess.DEVNULL,
             stderr=aio_subprocess.PIPE,
         )
-        _, stderr = await process.communicate()
+        # Do not let a still-running keydown overtake cleanup on cancellation.
+        pending = asyncio.create_task(process.communicate())
+        try:
+            _, stderr = await asyncio.shield(pending)
+        except asyncio.CancelledError:
+            # Synchronous moves can block indefinitely and wheel commands
+            # can emit more detents. End them before drag/modifier cleanup.
+            # Let an atomic key pair finish so that its key-up is delivered.
+            if args[0] == "mousemove" or (
+                args[0] == "click" and args[-1] in {"4", "5", "6", "7"}
+            ):
+                with contextlib.suppress(ProcessLookupError):
+                    process.kill()
+            await pending
+            raise
         if process.returncode != 0:
             message = (stderr or b"").decode("utf-8", errors="ignore").strip()
             raise RuntimeError(
@@ -525,17 +545,18 @@ class VirtualInput:
         button_map = {"left": 1, "middle": 2, "right": 3}
         button_code = button_map.get((button or "left").lower(), 1)
         mod_key_names = self._modifier_xdotool_names(modifiers)
-        for k in mod_key_names:
-            await self._run_xdotool("keydown", k)
-        await self._xdotool_move(x, y)
-        await self._run_xdotool(
-            "click",
-            "--repeat",
-            str(max(click_count, 1)),
-            str(button_code),
-        )
-        for k in reversed(mod_key_names):
-            await self._run_xdotool("keyup", k)
+        held: list[str] = []
+        try:
+            for k in mod_key_names:
+                held.append(k)
+                await self._run_xdotool("keydown", k)
+            await self._xdotool_move(x, y)
+            await self._run_xdotool(
+                "click", "--repeat", str(max(click_count, 1)), str(button_code)
+            )
+        finally:
+            for k in reversed(held):
+                await self._run_xdotool("keyup", k)
         await asyncio.sleep(0.02)
 
     async def _xdotool_drag(
@@ -544,15 +565,17 @@ class VirtualInput:
         start_x, start_y = start
         end_x, end_y = end
         await self._xdotool_move(start_x, start_y)
-        await self._run_xdotool("mousedown", "1")
-        for step in range(max(steps, 1)):
-            progress = (step + 1) / max(steps, 1)
-            x = int(start_x + (end_x - start_x) * progress)
-            y = int(start_y + (end_y - start_y) * progress)
-            await self._xdotool_move(x, y)
-            if steps > 1:
-                await asyncio.sleep(0.01)
-        await self._run_xdotool("mouseup", "1")
+        try:
+            await self._run_xdotool("mousedown", "1")
+            for step in range(max(steps, 1)):
+                progress = (step + 1) / max(steps, 1)
+                x = int(start_x + (end_x - start_x) * progress)
+                y = int(start_y + (end_y - start_y) * progress)
+                await self._xdotool_move(x, y)
+                if steps > 1:
+                    await asyncio.sleep(0.01)
+        finally:
+            await self._run_xdotool("mouseup", "1")
 
     async def _xdotool_scroll(self, x: int = 0, y: int = 0) -> None:
         if y:
@@ -599,7 +622,7 @@ class VirtualInput:
 
     @staticmethod
     def _translate_xdotool_key_name(name: str) -> str | None:
-        normalized = (name or "").strip().lower()
+        normalized = (name or "").strip().lower().removeprefix("arrow")
         if not normalized:
             return None
         alias_map = {
@@ -920,7 +943,7 @@ class VirtualInput:
 
     @staticmethod
     def _lookup_key_code(name: str) -> int | None:
-        normalized = name.strip().lower()
+        normalized = name.strip().lower().removeprefix("arrow")
         meta_key = getattr(ecodes, "KEY_LEFTMETA", None)
         right_meta_key = getattr(ecodes, "KEY_RIGHTMETA", None)
         menu_key = getattr(ecodes, "KEY_MENU", getattr(ecodes, "KEY_COMPOSE", None))

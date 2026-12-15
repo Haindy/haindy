@@ -694,6 +694,28 @@ class ComputerUseSupportMixin:
             return True, None
         return False, f"Action '{action_type}' is not permitted in observe-only mode."
 
+    def _accept_batch(
+        self: _ComputerUseSession,
+        result: ComputerUseSessionResult,
+        ids: list[str],
+        complete: bool,
+    ) -> bool:
+        """Reserve the whole provider batch before any of its inputs can run."""
+        if (
+            not complete
+            or any(not isinstance(value, str) or not value.strip() for value in ids)
+            or len(set(ids)) != len(ids)
+            or self._seen_calls.intersection(ids)
+        ):
+            self._mark_terminal_failure(
+                result=result,
+                code="incomplete_computer_call",
+                reason="Incomplete, malformed or repeated computer call. No actions in this batch were dispatched.",
+            )
+            return False
+        self._seen_calls.update(ids)
+        return True
+
     def _should_abort_on_safety(
         self: _ComputerUseSession,
         turn: ComputerToolTurn,

@@ -434,9 +434,15 @@ class ToolCallSessionRuntime:
 
         instruction = self.variables.interpolate(request.instruction or "")
         self.metadata.latest_screenshot_path = None
+        context = self._tool_context("act")
+        context["literal_act"] = (
+            instruction == request.instruction
+            and instruction == instruction.strip()
+            and self.variables.redact(instruction) == instruction
+        )
         result = await self.action_agent.execute_tool_instruction(
             instruction,
-            test_context=self._tool_context("act"),
+            test_context=context,
         )
         screenshot_path = self._promote_result_screenshot(result)
         actions_taken = self._count_action_result_actions(result)

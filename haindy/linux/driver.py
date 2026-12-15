@@ -6,6 +6,7 @@ import ast
 import asyncio
 import contextlib
 import logging
+import os
 import shutil
 import subprocess
 from asyncio import subprocess as aio_subprocess
@@ -324,6 +325,53 @@ class DesktopDriver(AutomationDriver):
         assert virtual_input is not None
         await virtual_input.type_text(text)
         self._capture_call("type_text", {"length": len(text)})
+
+    def input_focus(self, pointer: bool) -> tuple[int, ...] | None:
+        """Check X11 input ownership without reading titles or window contents."""
+        if self.screen_capture.display != os.environ.get("DISPLAY"):
+            return None
+        try:
+            from Xlib import X, display
+
+            connection = display.Display(self.screen_capture.display)
+            try:
+                root = connection.screen().root
+                target = connection.get_input_focus().focus
+                window = getattr(target, "id", None)
+                state = root.query_pointer()
+                # Ignore Caps Lock and Num Lock. Other modifiers and held
+                # mouse buttons can turn a navigation command into an edit.
+                if (
+                    not window
+                    or window == root.id
+                    or not state.same_screen
+                    or state.mask & ~(X.LockMask | X.Mod2Mask)
+                ):
+                    return None
+                if not pointer:
+                    return (window,)
+                # Wheel events go to the window under the pointer. Require
+                # it to be inside the keyboard focus window.
+                pos = target.query_pointer()
+                geometry = target.get_geometry()
+                if not (
+                    0 <= pos.win_x < geometry.width and 0 <= pos.win_y < geometry.height
+                ):
+                    return None
+                top = target
+                for _ in range(32):
+                    parent = top.query_tree().parent
+                    if parent.id == root.id:
+                        break
+                    top = parent
+                if top != state.child:
+                    return None
+                return window, state.root_x, state.root_y, getattr(pos.child, "id", 0)
+            finally:
+                connection.close()
+        except Exception:
+            logger.debug("X11 input focus unavailable", exc_info=True)
+            return None
 
     async def press_key(self, key: str | Iterable[str]) -> None:
         await self._ensure_ready()

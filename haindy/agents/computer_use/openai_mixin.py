@@ -8,6 +8,9 @@ import logging
 from collections import deque
 from typing import TYPE_CHECKING, Any, cast
 
+from openai.types.responses.computer_action import ComputerAction
+from pydantic import TypeAdapter, ValidationError
+
 from haindy.core.enhanced_types import ComputerToolTurn
 from haindy.monitoring import loop_timing
 from haindy.utils.model_logging import log_model_call_failure
@@ -20,7 +23,11 @@ from .common import (
     extract_computer_calls,
     normalize_response,
 )
-from .transports import ComputerUseTransport, OpenAIResponsesHTTPTransport
+from .transports import (
+    ComputerUseTransport,
+    OpenAIResponsesHTTPTransport,
+    ResponseStreamError,
+)
 from .turn_result import ComputerUseCallResult, ComputerUseFollowUpBatch
 from .types import ComputerUseExecutionError, ComputerUseSessionResult
 
@@ -28,6 +35,53 @@ logger = logging.getLogger("haindy.agents.computer_use.session")
 
 if TYPE_CHECKING:
     from .session import ComputerUseSession as _ComputerUseSession
+
+
+_ACTION_SCHEMA: TypeAdapter[ComputerAction] = TypeAdapter(ComputerAction)
+
+
+def _complete_calls(calls: list[dict[str, Any]]) -> bool:
+    actions = []
+    for call in calls:
+        if call.get("status") != "completed":
+            return False
+        checks = call.get("pending_safety_checks") or []
+        if not isinstance(checks, list) or not all(
+            isinstance(check, dict) for check in checks
+        ):
+            return False
+        batch = call.get("actions")
+        single = call.get("action")
+        if batch is not None and single is not None:
+            return False
+        if batch is None:
+            batch = [single] if single is not None else []
+        if not isinstance(batch, list) or any(
+            not isinstance(a, dict) or not a.get("type") for a in batch
+        ):
+            return False
+        actions.extend(batch)
+    # Accept legacy single-action aliases at the dispatcher's existing
+    # validation boundary. Validate native batches before any side effects.
+    for action in actions:
+        kind = action["type"]
+        if len(actions) == 1 and (
+            kind == "drag_and_drop" or kind == "scroll" and "direction" in action
+        ):
+            continue
+        if kind == "click":
+            action = {"button": "left", **action}
+        try:
+            _ACTION_SCHEMA.validate_python(action, strict=True)
+        except ValidationError:
+            return False
+        if kind == "keypress" and (
+            not action["keys"] or any(not key.strip() for key in action["keys"])
+        ):
+            return False
+        if kind == "drag" and len(action["path"]) < 2:
+            return False
+    return True
 
 
 class OpenAIComputerUseMixin:
@@ -117,6 +171,15 @@ class OpenAIComputerUseMixin:
 
         while True:
             computer_calls = extract_computer_calls(response_dict)
+            if not self._accept_batch(
+                result,
+                [c.get("call_id") for c in computer_calls],
+                (not computer_calls or bool(response_dict.get("id")))
+                and response_dict.get("status") == "completed"
+                and not response_dict.get("error")
+                and _complete_calls(computer_calls),
+            ):
+                return result
             assistant_message = self._consume_localization_response(
                 extract_assistant_text(response_dict),
                 metadata=metadata,
@@ -166,17 +229,6 @@ class OpenAIComputerUseMixin:
 
             if not computer_calls:
                 break
-            if response_dict.get("status", "completed") != "completed" or any(
-                call.get("status", "completed") != "completed"
-                for call in computer_calls
-            ):
-                self._mark_terminal_failure(
-                    result=result,
-                    code="incomplete_computer_call",
-                    reason="OpenAI returned an incomplete computer call. No actions in this batch were dispatched.",
-                )
-                return result
-
             turn_counter += 1
             if turn_counter > self._settings.actions_computer_tool_max_turns:
                 max_turns = self._settings.actions_computer_tool_max_turns
@@ -795,7 +847,9 @@ class OpenAIComputerUseMixin:
             transport_mode = str(
                 getattr(self._settings, "openai_cu_transport", "responses_websocket")
             ).strip()
-            if transport_mode != "responses_websocket":
+            if transport_mode != "responses_websocket" or isinstance(
+                exc, ResponseStreamError
+            ):
                 raise
             logger.warning(
                 "OpenAI CU WebSocket transport failed; falling back to HTTP transport",

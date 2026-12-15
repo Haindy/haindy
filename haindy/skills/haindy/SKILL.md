@@ -84,6 +84,12 @@ haindy act "tap the Search key on the keyboard" --session <SESSION_ID>
 
 Each call is one interaction. Take a screenshot or `session status` between calls if you need to verify state before continuing.
 
+If the user has enabled local observation and local primitives on X11,
+literal commands such as `press tab` and `scroll down 120 pixels` can run
+directly on the focused window. Check the returned image before continuing.
+If focus changed or dispatch was uncertain, inspect the current screen
+before issuing another command.
+
 ## `test` — restricted use only
 
 Only use `test` when the user has explicitly asked for regression or system testing and has provided documentation (specs, a test plan, wireframes, Figma) to validate against. Do not use `test` because the task is multi-step or has checkable outcomes — use `explore` for that.

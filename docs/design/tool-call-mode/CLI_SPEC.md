@@ -297,6 +297,13 @@ post-input image if available. Uncertain delivery stops with `device_error`.
 An unchanged screen can accompany a successful dispatch. The caller still
 needs to verify the intended outcome.
 
+With [local navigation](../../RUNBOOK.md#local-navigation) explicitly enabled
+on X11, a literal Tab or arrow key instruction or bounded vertical scroll
+can skip planning. For example, `press tab` is eligible and `press tab twice`
+uses planning. Focus loss stops a selected local command before input.
+The same response fields and evidence rules apply. This option leaves
+`explore`, `test` and assertion authority unchanged.
+
 ```
 haindy act "<instruction>" --session <id> [--timeout <seconds>]
 ```

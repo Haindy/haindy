@@ -136,7 +136,7 @@ def openai_message(text: str) -> dict[str, object]:
 
 
 def openai_response(response_id: str, output: list[dict[str, object]]) -> DummyResponse:
-    return DummyResponse({"id": response_id, "output": output})
+    return DummyResponse({"id": response_id, "status": "completed", "output": output})
 
 
 def anthropic_member_call(
