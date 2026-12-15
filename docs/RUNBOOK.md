@@ -398,6 +398,8 @@ A task-only request can have a local capture but zero uploaded images.
 
 ### Reproduce the offline comparison
 
+See the [reference results](research/COMPUTER_USE_EVIDENCE.md) for the measured revisions and limitations.
+
 Run from the candidate checkout with its development dependencies installed.
 Use the same Python version and machine for both revisions. The script runs
 five independent attempts per case, with an empty cache except seeded replay.
