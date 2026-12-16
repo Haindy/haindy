@@ -245,6 +245,29 @@ AWARENESS_ASSESSMENT_RESPONSE_FORMAT = build_json_schema_response_format(
     ),
 )
 
+GROUNDED_ASSESSMENT_RESPONSE_FORMAT = build_json_schema_response_format(
+    "haindy_grounded_assessment_v1",
+    _object_schema(
+        {
+            **AWARENESS_ASSESSMENT_RESPONSE_FORMAT["json_schema"]["schema"][
+                "properties"
+            ],
+            "input": _object_schema(
+                {
+                    "kind": {
+                        "type": "string",
+                        "enum": ["click", "drag", "back", "delegate", "none"],
+                    },
+                    "x": _integer_schema(),
+                    "y": _integer_schema(),
+                    "end_x": _integer_schema(),
+                    "end_y": _integer_schema(),
+                }
+            ),
+        }
+    ),
+)
+
 BUG_PLAN_ASSESSMENT_RESPONSE_FORMAT = build_json_schema_response_format(
     "haindy_bug_plan_assessment_v1",
     _object_schema(

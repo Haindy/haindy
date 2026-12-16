@@ -1,0 +1,169 @@
+"""One screenshot-bound model decision, scoped to an exploration step."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from haindy.config.settings import DEFAULT_GOOGLE_MODEL, Settings
+from haindy.core.enhanced_types import EnhancedActionResult
+from haindy.runtime.observation import changed
+
+
+def eligible(settings: Settings, backend: str, model: str) -> bool:
+    """Never silently substitute a different model, provider or access policy."""
+    mode = settings.cu_grounded_explore
+    provider = settings.cu_provider
+    return (
+        mode != "disabled"
+        and provider == settings.agent_provider
+        and provider in {"google", "openai", "anthropic"}
+        and model == settings.get_provider_model(provider, computer_use=True)
+        and (
+            mode == "enabled"
+            or (
+                backend == "mobile_adb"
+                and provider == "google"
+                and model == DEFAULT_GOOGLE_MODEL
+            )
+        )
+        and settings.cu_safety_policy == "auto_approve"
+        and not settings.actions_computer_tool_allowed_domains
+        and not settings.actions_computer_tool_blocked_domains
+        and settings.actions_computer_tool_max_turns > 0
+    )
+
+
+class GroundedInput(BaseModel):
+    """Normalized start and end points on the full frame. No arbitrary tool arguments."""
+
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+    kind: Literal["click", "drag", "back", "delegate", "none"]
+    x: int = Field(ge=0, le=1000)
+    y: int = Field(ge=0, le=1000)
+    end_x: int = Field(ge=0, le=1000)
+    end_y: int = Field(ge=0, le=1000)
+
+    def action(self, backend: str, size: tuple[int, int]) -> dict[str, Any]:
+        width, height = size
+        x, y = round(self.x * (width - 1) / 1000), round(self.y * (height - 1) / 1000)
+        if self.kind == "click":
+            return {"type": "click", "x": x, "y": y}
+        if self.kind == "back" and backend == "mobile_adb":
+            return {"type": "go_back"}
+        if self.kind != "drag" or backend not in {"mobile_adb", "mobile_ios"}:
+            raise ValueError("Unsupported grounded input on this surface.")
+        dx, dy = self.end_x - self.x, self.end_y - self.y
+        if not dx and not dy:
+            raise ValueError("Swipe needs a destination.")
+        # Constrain the dominant axis. Keep the start on the chosen list or row.
+        vertical = abs(dy) > abs(dx)
+        if vertical:
+            dx = 0
+            dy = max(-300, min(300, dy))
+        else:
+            dy = 0
+        return {
+            "type": "drag",
+            "start_x": x,
+            "start_y": y,
+            "end_x": round((self.x + dx) * (width - 1) / 1000),
+            "end_y": round((self.y + dy) * (height - 1) / 1000),
+            "steps": 40 if vertical else 18,
+        }
+
+
+@dataclass(frozen=True)
+class GroundedStep:
+    command: GroundedInput
+    frame: bytes
+    backend: str
+    model: str
+
+    def current_action(
+        self, fresh: bytes, size: tuple[int, int]
+    ) -> dict[str, Any] | None:
+        action = self.command.action(self.backend, size)
+        point = None
+        if self.command.kind == "click":
+            point = (action["x"], action["y"])
+        elif self.command.kind == "drag":
+            point = (action["start_x"], action["start_y"])
+        return None if changed(self.frame, fresh, point) else action
+
+
+@dataclass
+class ExplorationProgress:
+    """Bound retries independently of the wording of the model's TODO item."""
+
+    frame: bytes
+    previous_back: bool = False
+    consecutive_swipes: int = 0
+    stationary_swipes: int = 0
+    stale: int = 0
+    stationary_clicks: int = 0
+    last_click: tuple[int, int] | None = None
+
+    def stop_reason(self, command: GroundedInput) -> str | None:
+        if self.stale >= 3:
+            return "The screen kept changing during planning. No queued input was sent."
+        if command.kind == "back" and self.previous_back:
+            return "Stopped before repeating Android Back. Check the visible screen."
+        if command.kind == "drag" and (
+            self.stationary_swipes >= 2 or self.consecutive_swipes >= 12
+        ):
+            return "Scroll limit reached. Could not confirm the requested target."
+        if (
+            command.kind == "click"
+            and self.stationary_clicks >= 2
+            and self.same_click(command)
+        ):
+            return "Stopped before repeating a tap that produced no visible change."
+        return None
+
+    def same_click(self, command: GroundedInput) -> bool:
+        if self.last_click is None:
+            return False
+        x, y = self.last_click
+        return abs(command.x - x) <= 10 and abs(command.y - y) <= 10
+
+    def update(
+        self, command: GroundedInput, result: EnhancedActionResult, fresh: bytes
+    ) -> dict[str, Any]:
+        if result.terminal_failure_code == "stale_target":
+            self.stale += 1
+        else:
+            self.stale = 0
+            inputs = {
+                turn.action_type
+                for turn in result.computer_actions
+                if turn.status == "executed"
+            }
+            swiped = bool(inputs & {"drag", "scroll", "scroll_at"})
+            self.consecutive_swipes = self.consecutive_swipes + 1 if swiped else 0
+            self.stationary_swipes = (
+                self.stationary_swipes + 1
+                if swiped and not changed(self.frame, fresh)
+                else 0
+            )
+            if "go_back" in inputs:
+                self.previous_back = True
+            elif inputs - {"wait", "wait_5_seconds", "screenshot"}:
+                self.previous_back = False
+            if command.kind == "click" and not changed(self.frame, fresh):
+                self.stationary_clicks = (
+                    self.stationary_clicks + 1 if self.same_click(command) else 1
+                )
+                self.last_click = command.x, command.y
+            else:
+                self.stationary_clicks = 0
+                self.last_click = None
+        self.frame = fresh
+        return {
+            "previous_back": self.previous_back,
+            "consecutive_swipes": self.consecutive_swipes,
+            "swipes_without_visible_change": self.stationary_swipes,
+            "taps_without_visible_change": self.stationary_clicks,
+        }

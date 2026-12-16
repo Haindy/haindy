@@ -7,7 +7,7 @@ from collections.abc import Callable, Mapping
 from functools import lru_cache
 from hashlib import sha256
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from dotenv import dotenv_values
 from pydantic import (
@@ -175,6 +175,7 @@ SETTINGS_ENV_VARS: dict[str, str] = {
     "cu_safety_policy": "HAINDY_CU_SAFETY_POLICY",
     "openai_cu_transport": "HAINDY_OPENAI_CU_TRANSPORT",
     "openai_cu_initial_screenshot": "HAINDY_OPENAI_CU_INITIAL_SCREENSHOT",
+    "cu_grounded_explore": "HAINDY_CU_GROUNDED_EXPLORE",
     "cu_local_primitives": "HAINDY_CU_LOCAL_PRIMITIVES",
     "cu_local_observation": "HAINDY_CU_LOCAL_OBSERVATION",
     "cu_observation_timeout_ms": "HAINDY_CU_OBSERVATION_TIMEOUT_MS",
@@ -847,6 +848,9 @@ class Settings(BaseModel):
     openai_cu_initial_screenshot: bool = Field(
         default=False,
         description="Include an available full screenshot on the first OpenAI computer-use request",
+    )
+    cu_grounded_explore: Literal["auto", "enabled", "disabled"] = Field(
+        default="auto", description="Combine visual assessment and one input in explore"
     )
     cu_local_primitives: bool = Field(
         default=False,
