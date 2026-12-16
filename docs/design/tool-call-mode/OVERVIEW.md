@@ -243,3 +243,16 @@ decision, a visible dismissal or navigation context and a different intervening
 action before another Back. Bounded vertical swipes leave overlap between
 screens. The model checks the requested text and surrounding context after
 each move and reports uncertainty when progress stops.
+
+Desktop decisions can point at a scroll region, drag between nearby visible
+targets, or move focus with a single Tab or arrow key. The executor verifies
+both ends of a drag and binds navigation keys to the same focused window
+across planning and dispatch. If the driver cannot establish focus, the
+assessment must delegate keyboard work. Arbitrary shortcuts and text stay
+with the computer-use planner. A series of unchanged frames stops navigation.
+
+Automatic routing depends on the measured platform, provider and exact model.
+Each pair must show repeatable time savings without a new incorrect input,
+missed failure or higher model usage per success. An explicit opt-in permits
+other matching models on supported surfaces. Both modes keep the same access
+policy checks and separate planning remains available for rollback.

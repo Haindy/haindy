@@ -521,12 +521,13 @@ class ComputerUseSession(
             self._maybe_seed_initial_keyframe(screenshot)
             if self._current_keyframe is None:
                 raise ComputerUseExecutionError("Missing visual evidence.")
-            if (
-                step.command.kind == "drag"
-                and self._interaction_constraints.disallow_scroll
-            ):
-                raise ComputerUseExecutionError("Step context prohibits swiping.")
+            if step.command.is_scroll and self._interaction_constraints.disallow_scroll:
+                raise ComputerUseExecutionError(
+                    "Step context prohibits scrolling or dragging."
+                )
             size = self._current_keyframe.screen_size
+            if step.command.is_key and step.focus is None:
+                raise ComputerUseExecutionError("Cannot verify desktop keyboard focus.")
             action = step.current_action(screenshot, size)
             if (
                 action is None
@@ -553,6 +554,7 @@ class ComputerUseSession(
                     turn_index=1,
                     environment=step.backend,
                     use_cache=False,
+                    key_focus=step.focus if step.command.is_key else None,
                 )
             if self._record_action_result(result, turn):
                 if turn.status != "executed":

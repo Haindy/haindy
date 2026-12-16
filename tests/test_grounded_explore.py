@@ -1,7 +1,7 @@
 """Model-to-device boundaries for grounded exploration."""
 
 import asyncio
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from pydantic import ValidationError
@@ -12,7 +12,7 @@ from haindy.agents.computer_use.grounded import GroundedInput, GroundedStep, eli
 from haindy.config.settings import DEFAULT_GOOGLE_MODEL, load_settings
 from haindy.config.settings_file import flatten_settings_dict
 from haindy.tool_call_mode.models import ExploreTaskStatus, ToolCallRequest
-from tests.test_local_observation import TINY, A, B
+from tests.test_local_observation import TINY, A, B, png
 from tests.test_tool_call_mode_runtime import _make_runtime
 
 pytest_plugins = ("tests.computer_use_session_support",)
@@ -100,6 +100,7 @@ def setup(settings, monkeypatch, tmp_path, mock_browser):
     runtime.backend = "mobile_adb"
     runtime.settings = settings
     mock_browser.get_viewport_size.return_value = (640, 480)
+    mock_browser.input_focus = Mock(return_value=None)
     mock_browser.screenshot.return_value = B
     monkeypatch.setattr("haindy.agents.action_agent.get_settings", lambda: settings)
     runtime.action_agent = ActionAgent(automation_driver=mock_browser)
@@ -262,10 +263,146 @@ async def test_distinct_back_contexts_are_allowed(setup, mock_browser):
     mock_browser.click.assert_awaited_once()
 
 
-async def test_forbidden_scroll_is_never_sent(setup, mock_browser):
+@pytest.mark.parametrize(
+    "backend,kind",
+    [("mobile_adb", "drag"), ("desktop", "scroll_down"), ("desktop", "drag")],
+)
+async def test_forbidden_scroll_is_never_sent(setup, mock_browser, backend, kind):
+    setup.backend = backend
+    setup.settings.cu_grounded_explore = "enabled"
     mock_browser.screenshot.return_value = A
-    command = answer("drag")
+    command = answer(kind)
     command["content"]["todo"][0]["action"] = "Do not scroll"
     result = await run(setup, [command])
     assert result.explore_status == ExploreTaskStatus.ERROR
     mock_browser.drag_mouse.assert_not_awaited()
+    mock_browser.scroll.assert_not_awaited()
+    mock_browser.move_mouse.assert_not_awaited()
+
+
+@pytest.fixture
+def desktop(setup):
+    setup.backend = "desktop"
+    setup.settings.cu_grounded_explore = "enabled"
+    return setup
+
+
+@pytest.mark.parametrize("kind", ["scroll_down", "scroll_up"])
+async def test_desktop_scroll_targets_pane_and_records_clamped_replay(
+    desktop, mock_browser, kind
+):
+    desktop.settings.scroll_max_magnitude = 180
+    mock_browser.screenshot.side_effect = [A, B]
+    command = GroundedInput.model_validate(answer(kind)["content"]["input"])
+    result = await desktop.action_agent.execute_tool_instruction(
+        "Scroll the panel",
+        test_context=desktop._tool_context("explore"),
+        grounded=GroundedStep(command, A, "desktop", DEFAULT_GOOGLE_MODEL),
+    )
+    assert result.overall_success
+    direction = kind.removeprefix("scroll_")
+    mock_browser.move_mouse.assert_awaited_once_with(320, 240, steps=1)
+    mock_browser.scroll.assert_awaited_once_with(direction, 180, origin=(320, 240))
+    assert result.driver_actions == [
+        {"type": "move", "x": 320, "y": 240},
+        {"type": "scroll_by_pixels", "x": 0, "y": 180 if direction == "down" else -180},
+    ]
+
+
+@pytest.mark.parametrize(
+    "kind", ["press_tab", "press_left", "press_right", "press_up", "press_down"]
+)
+async def test_single_desktop_key(desktop, mock_browser, kind):
+    mock_browser.input_focus.return_value = (12,)
+    mock_browser.screenshot.side_effect = [A, B]
+    result = await run(desktop, [answer(kind), answer(terminal=True)])
+    assert result.explore_status == ExploreTaskStatus.GOAL_REACHED, result.response
+    key = kind.removeprefix("press_").title()
+    mock_browser.press_key.assert_awaited_once_with(
+        "Tab" if key == "Tab" else f"Arrow{key}"
+    )
+
+
+@pytest.mark.parametrize("focus", [[None], [(12,), None], [(12,), (31,)]])
+async def test_unverified_or_changed_focus_blocks_key(desktop, mock_browser, focus):
+    mock_browser.input_focus.side_effect = focus
+    mock_browser.screenshot.return_value = A
+    result = await run(desktop, [answer("press_tab")])
+    assert result.explore_status == ExploreTaskStatus.ERROR
+    mock_browser.press_key.assert_not_awaited()
+
+
+@pytest.mark.parametrize("kind", ["press_tab", "scroll_down"])
+async def test_desktop_navigation_limit(desktop, mock_browser, kind):
+    mock_browser.input_focus.return_value = (12,)
+    mock_browser.screenshot.return_value = A
+    result = await run(desktop, [answer(kind) for _ in range(3)])
+    assert result.explore_status == ExploreTaskStatus.STUCK, result.response
+    assert mock_browser.press_key.await_count + mock_browser.scroll.await_count == 2
+
+
+async def test_desktop_drag_preserves_drop_coordinates(desktop, mock_browser):
+    mock_browser.screenshot.side_effect = [A, B]
+    cmd = answer("drag")
+    cmd["content"]["input"].update(end_x=700)
+    result = await run(desktop, [cmd, answer(terminal=True)])
+    assert result.explore_status == ExploreTaskStatus.GOAL_REACHED, result.response
+    mock_browser.drag_mouse.assert_awaited_once_with(320, 240, 447, 48, steps=20)
+
+
+@pytest.mark.parametrize(
+    "kind,frame",
+    [("drag", png(rect=(320, 48, 321, 49))), ("drag", TINY), ("scroll_up", TINY)],
+)
+async def test_check_pane_and_both_drag_endpoints(desktop, mock_browser, kind, frame):
+    mock_browser.screenshot.return_value = frame
+    result = await run(desktop, [answer(kind), answer(terminal=True)])
+    assert result.explore_status == ExploreTaskStatus.GOAL_REACHED, result.response
+    mock_browser.drag_mouse.assert_not_awaited()
+    mock_browser.scroll.assert_not_awaited()
+    mock_browser.move_mouse.assert_not_awaited()
+
+
+@pytest.mark.parametrize("kind", ["press_tab", "scroll_down"])
+@pytest.mark.parametrize("backend", ["mobile_adb", "mobile_ios"])
+def test_desktop_only_actions_rejected_on_mobile(backend, kind):
+    with pytest.raises(ValueError):
+        GroundedInput.model_validate(answer(kind)["content"]["input"]).action(
+            backend, (600, 900)
+        )
+
+
+def test_no_arbitrary_shortcut_or_empty_drag():
+    for kind in ("press_enter", "press_ctrl+w", "press_escape", "press_delete"):
+        with pytest.raises(ValidationError):
+            GroundedInput.model_validate(answer(kind)["content"]["input"])
+    with pytest.raises(ValueError):
+        GroundedInput(kind="drag", x=0, y=0, end_x=0, end_y=0).action(
+            "desktop", (640, 480)
+        )
+
+
+@pytest.mark.parametrize(
+    "backend,keyboard",
+    [
+        ("mobile_adb", False),
+        ("mobile_ios", False),
+        ("desktop", False),
+        ("desktop", True),
+    ],
+)
+async def test_expose_only_supported_inputs(setup, mock_browser, backend, keyboard):
+    setup.backend = backend
+    setup.settings.cu_grounded_explore = "enabled"
+    if keyboard:
+        mock_browser.input_focus.return_value = (99,)
+    await run(setup, [answer(terminal=True)])
+    schema = setup.awareness_agent.call_model.call_args.kwargs["response_format"][
+        "json_schema"
+    ]["schema"]
+    kinds = schema["properties"]["input"]["properties"]["kind"]["enum"]
+    assert ("scroll_down" in kinds) == (backend == "desktop")
+    assert ("back" in kinds) == (backend == "mobile_adb")
+    assert ("press_tab" in kinds) == keyboard
+    for kind in kinds:
+        GroundedInput.model_validate(answer(kind)["content"]["input"])

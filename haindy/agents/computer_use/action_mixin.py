@@ -24,6 +24,7 @@ from .common import (
     normalize_coordinates,
     normalize_key_sequence,
 )
+from .grounded import keyboard_focus
 from .primitives import Primitive
 from .types import ComputerUseExecutionError, ComputerUseSessionResult
 from .visual_state import VisualFrame, build_keyframe
@@ -90,6 +91,7 @@ class ComputerUseActionMixin:
         cache_action: str = "click",
         use_cache: bool = True,
         primitive: Primitive | None = None,
+        key_focus: tuple[int, ...] | None = None,
     ) -> None:
         """Dispatch once and publish evidence only after dispatch returns."""
         driver = self._automation_driver
@@ -146,6 +148,7 @@ class ComputerUseActionMixin:
                             cache_action,
                             use_cache,
                             primitive,
+                            key_focus,
                         )
                         event["status"] = turn.status
                         event["observation_only"] = turn.action_type == "screenshot"
@@ -246,6 +249,7 @@ class ComputerUseActionMixin:
         cache_action: str = "click",
         use_cache: bool = True,
         primitive: Primitive | None = None,
+        key_focus: tuple[int, ...] | None = None,
     ) -> bool:
         """Execute a single Computer Use tool action via the automation driver."""
         action = turn.parameters or {}
@@ -327,7 +331,10 @@ class ComputerUseActionMixin:
                         raise ComputerUseExecutionError(
                             "Android Back requires a fresh exploration decision."
                         )
-                if primitive and not primitive.current(self._automation_driver):
+                if (primitive and not primitive.current(self._automation_driver)) or (
+                    key_focus is not None
+                    and keyboard_focus(self._automation_driver) != key_focus
+                ):
                     turn.metadata["observation"] = "stale_target"
                     raise ComputerUseExecutionError(
                         "Input focus changed. Stopped before dispatch."

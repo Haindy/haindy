@@ -18,6 +18,7 @@ def eligible(settings: Settings, backend: str, model: str) -> bool:
     provider = settings.cu_provider
     return (
         mode != "disabled"
+        and backend in {"desktop", "mobile_adb", "mobile_ios"}
         and provider == settings.agent_provider
         and provider in {"google", "openai", "anthropic"}
         and model == settings.get_provider_model(provider, computer_use=True)
@@ -36,21 +37,78 @@ def eligible(settings: Settings, backend: str, model: str) -> bool:
     )
 
 
+def keyboard_focus(driver: Any) -> tuple[int, ...] | None:
+    """Only drivers able to verify native focus can receive a grounded key."""
+    read = getattr(driver, "input_focus", None)
+    if not callable(read):
+        return None
+    focus = read(False)
+    return focus if isinstance(focus, tuple) and focus else None
+
+
 class GroundedInput(BaseModel):
     """Normalized start and end points on the full frame. No arbitrary tool arguments."""
 
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
-    kind: Literal["click", "drag", "back", "delegate", "none"]
+    kind: Literal[
+        "click",
+        "drag",
+        "back",
+        "delegate",
+        "none",
+        "scroll_up",
+        "scroll_down",
+        "press_tab",
+        "press_up",
+        "press_down",
+        "press_left",
+        "press_right",
+    ]
     x: int = Field(ge=0, le=1000)
     y: int = Field(ge=0, le=1000)
     end_x: int = Field(ge=0, le=1000)
     end_y: int = Field(ge=0, le=1000)
+
+    @property
+    def is_scroll(self) -> bool:
+        return self.kind in {"scroll_up", "scroll_down", "drag"}
+
+    @property
+    def is_key(self) -> bool:
+        return self.kind.startswith("press_")
 
     def action(self, backend: str, size: tuple[int, int]) -> dict[str, Any]:
         width, height = size
         x, y = round(self.x * (width - 1) / 1000), round(self.y * (height - 1) / 1000)
         if self.kind == "click":
             return {"type": "click", "x": x, "y": y}
+        if backend == "desktop":
+            if self.is_key:
+                return {"type": "keypress", "keys": [self.kind.removeprefix("press_")]}
+            if self.kind in {"scroll_up", "scroll_down"}:
+                return {
+                    "type": "scroll_at",
+                    "x": x,
+                    "y": y,
+                    "direction": self.kind.removeprefix("scroll_"),
+                    "magnitude": max(1, min(360, height // 2)),
+                }
+            if self.kind == "drag":
+                # Never shorten a drag to a different drop target.
+                if max(abs(self.x - self.end_x), abs(self.y - self.end_y)) > 500:
+                    raise ValueError("Desktop drag exceeds half the viewport.")
+                end_x = round(self.end_x * (width - 1) / 1000)
+                end_y = round(self.end_y * (height - 1) / 1000)
+                if (x, y) == (end_x, end_y):
+                    raise ValueError("Desktop drag needs a distinct destination.")
+                return {
+                    "type": "drag",
+                    "start_x": x,
+                    "start_y": y,
+                    "end_x": end_x,
+                    "end_y": end_y,
+                    "steps": 20,
+                }
         if self.kind == "back" and backend == "mobile_adb":
             return {"type": "go_back"}
         if self.kind != "drag" or backend not in {"mobile_adb", "mobile_ios"}:
@@ -81,16 +139,21 @@ class GroundedStep:
     frame: bytes
     backend: str
     model: str
+    focus: tuple[int, ...] | None = None
 
     def current_action(
         self, fresh: bytes, size: tuple[int, int]
     ) -> dict[str, Any] | None:
         action = self.command.action(self.backend, size)
         point = None
-        if self.command.kind == "click":
+        if self.command.kind in {"click", "scroll_up", "scroll_down"}:
             point = (action["x"], action["y"])
         elif self.command.kind == "drag":
             point = (action["start_x"], action["start_y"])
+            if self.backend == "desktop" and changed(
+                self.frame, fresh, (action["end_x"], action["end_y"])
+            ):
+                return None
         return None if changed(self.frame, fresh, point) else action
 
 
@@ -103,6 +166,7 @@ class ExplorationProgress:
     consecutive_swipes: int = 0
     stationary_swipes: int = 0
     stale: int = 0
+    stationary_keys: int = 0
     stationary_clicks: int = 0
     last_click: tuple[int, int] | None = None
 
@@ -111,7 +175,9 @@ class ExplorationProgress:
             return "The screen kept changing during planning. No queued input was sent."
         if command.kind == "back" and self.previous_back:
             return "Stopped before repeating Android Back. Check the visible screen."
-        if command.kind == "drag" and (
+        if command.is_key and self.stationary_keys >= 2:
+            return "Stopped before pressing another key without visible progress."
+        if command.is_scroll and (
             self.stationary_swipes >= 2 or self.consecutive_swipes >= 12
         ):
             return "Scroll limit reached. Could not confirm the requested target."
@@ -148,6 +214,11 @@ class ExplorationProgress:
                 if swiped and not changed(self.frame, fresh)
                 else 0
             )
+            self.stationary_keys = (
+                self.stationary_keys + 1
+                if "keypress" in inputs and not changed(self.frame, fresh)
+                else 0
+            )
             if "go_back" in inputs:
                 self.previous_back = True
             elif inputs - {"wait", "wait_5_seconds", "screenshot"}:
@@ -163,6 +234,7 @@ class ExplorationProgress:
         self.frame = fresh
         return {
             "previous_back": self.previous_back,
+            "keys_without_visible_change": self.stationary_keys,
             "consecutive_swipes": self.consecutive_swipes,
             "swipes_without_visible_change": self.stationary_swipes,
             "taps_without_visible_change": self.stationary_clicks,
