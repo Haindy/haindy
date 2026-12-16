@@ -69,6 +69,26 @@ class GroundedInput(BaseModel):
     end_x: int = Field(ge=0, le=1000)
     end_y: int = Field(ge=0, le=1000)
 
+    @classmethod
+    def from_assessment(
+        cls, payload: Any, image_size: tuple[int, int] | None
+    ) -> GroundedInput:
+        """Convert explicit image pixels once, never infer units from the values."""
+        if image_size is not None and isinstance(payload, dict):
+            payload = dict(payload)
+            width, height = image_size
+            for name, extent in (
+                ("x", width),
+                ("y", height),
+                ("end_x", width),
+                ("end_y", height),
+            ):
+                value = payload.get(name)
+                if type(value) is not int or not 0 <= value < extent:
+                    raise ValueError(f"Invalid {name} for the supplied screenshot.")
+                payload[name] = round(value * 1000 / max(1, extent - 1))
+        return cls.model_validate(payload)
+
     @property
     def is_scroll(self) -> bool:
         return self.kind in {"scroll_up", "scroll_down", "drag"}

@@ -239,9 +239,12 @@ async def test_opt_in_matches_provider(setup, mock_browser, provider):
         provider, computer_use=True
     )
     mock_browser.screenshot.side_effect = [A, B]
-    result = await run(setup, [answer(), answer(terminal=True)])
+    cmd = answer()
+    if provider == "anthropic":
+        cmd["content"]["input"].update(x=320, y=240, end_x=0, end_y=0)
+    result = await run(setup, [cmd, answer(terminal=True)])
     assert result.explore_status == ExploreTaskStatus.GOAL_REACHED, result.response
-    mock_browser.click.assert_awaited_once()
+    mock_browser.click.assert_awaited_once_with(320, 240, button="left", click_count=1)
 
 
 async def test_prevent_same_tap_on_unresponsive_control(setup, mock_browser):
@@ -406,3 +409,62 @@ async def test_expose_only_supported_inputs(setup, mock_browser, backend, keyboa
     assert ("press_tab" in kinds) == keyboard
     for kind in kinds:
         GroundedInput.model_validate(answer(kind)["content"]["input"])
+
+
+@pytest.mark.parametrize(
+    "size,point", [((1440, 900), (937, 560)), ((1200, 2640), (290, 1088))]
+)
+async def test_anthropic_uses_pixels_of_sent_image_and_checks_native_frame(
+    setup, mock_browser, size, point
+):
+    import base64
+    import io
+
+    from PIL import Image
+
+    from haindy.config.settings import DEFAULT_ANTHROPIC_MODEL
+
+    setup.backend = "desktop" if size[0] > size[1] else "mobile_adb"
+    setup.settings.cu_grounded_explore = "enabled"
+    setup.settings.agent_provider = setup.settings.cu_provider = "anthropic"
+    setup.awareness_agent.model = DEFAULT_ANTHROPIC_MODEL
+    full = png(size=size)
+    setup._take_screenshot_bytes.return_value = full
+    mock_browser.get_viewport_size.return_value = size
+    mock_browser.screenshot.side_effect = [full, png("green", size)]
+    command = answer()
+    command["content"]["input"].update(x=point[0], y=point[1], end_x=0, end_y=0)
+    result = await run(setup, [command, answer(terminal=True)])
+    assert result.explore_status == ExploreTaskStatus.GOAL_REACHED, result.response
+    request = setup.awareness_agent.call_model.await_args_list[0].kwargs["messages"][0][
+        "content"
+    ]
+    encoded = request[1]["image_url"].split(",")[1]
+    with Image.open(io.BytesIO(base64.b64decode(encoded))) as sent:
+        assert sent.size == ((1280, 800) if setup.backend == "desktop" else (582, 1280))
+        assert f"{sent.width} by {sent.height}" in request[0]["text"]
+        mock_browser.click.assert_awaited_once()
+        for value, source, dest, actual in zip(
+            point, sent.size, size, mock_browser.click.await_args.args, strict=True
+        ):
+            assert abs(value * (dest - 1) / (source - 1) - actual) <= 1.5
+
+
+@pytest.mark.parametrize(
+    "invalid",
+    [{"x": 582}, {"y": 1280}, {"end_x": 582}, {"end_y": -1}, {"x": False}, {"y": 2.5}],
+)
+def test_anthropic_requires_in_frame_integer_pixels(invalid):
+    cmd = answer()["content"]["input"]
+    with pytest.raises(ValueError):
+        GroundedInput.from_assessment(cmd | invalid, (582, 1280))
+
+
+def test_anthropic_scales_both_ends_of_mobile_drag():
+    raw = {"kind": "drag", "x": 290, "y": 1080, "end_x": 291, "end_y": 800}
+    command = GroundedInput.from_assessment(raw, (582, 1280))
+    action = command.action("mobile_adb", (1200, 2640))
+    assert action["start_x"] == action["end_x"]
+    assert abs(action["start_y"] - 2228) < 3
+    assert abs(action["end_y"] - 1651) < 3
+    assert raw["y"] == 1080

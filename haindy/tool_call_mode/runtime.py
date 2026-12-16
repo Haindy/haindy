@@ -927,6 +927,8 @@ class ToolCallSessionRuntime:
         context = self._tool_context("explore")
         if combined:
             context["grounded_explore"] = True
+            if self.settings.cu_provider == "anthropic":
+                context["grounded_coordinates"] = "image_pixels"
 
         def bind_keyboard(target: dict[str, Any]) -> tuple[int, ...] | None:
             if combined and self.backend == "desktop":

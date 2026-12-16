@@ -256,3 +256,9 @@ Each pair must show repeatable time savings without a new incorrect input,
 missed failure or higher model usage per success. An explicit opt-in permits
 other matching models on supported surfaces. Both modes keep the same access
 policy checks and separate planning remains available for rollback.
+
+Google and OpenAI supply coordinates in thousandths of the frame. Anthropic
+uses integer pixels of the same capped image as its computer-use planner.
+Both endpoints must be in bounds before conversion. The transform belongs
+to that assessment alone. The driver and the caller retain the original
+full-resolution evidence, including for the stale-target check.

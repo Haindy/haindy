@@ -41,6 +41,38 @@ if TYPE_CHECKING:
     from .session import ComputerUseSession as _ComputerUseSession
 
 
+def anthropic_screenshot(
+    screenshot_bytes: bytes,
+    max_long_edge: int = 1280,
+) -> tuple[bytes, tuple[int, int], tuple[int, int]]:
+    """Return *(resized_png, original_size, resized_size)*.
+
+    If neither dimension exceeds *max_long_edge* the original bytes are
+    returned unchanged.  Falls back gracefully if PIL cannot decode the
+    image (e.g. minimal stubs used in tests).
+    """
+    try:
+        from PIL import Image
+
+        img = Image.open(io.BytesIO(screenshot_bytes))
+        original_size: tuple[int, int] = (img.width, img.height)
+    except Exception:
+        # Cannot decode -- pass through unchanged.
+        return screenshot_bytes, (0, 0), (0, 0)
+
+    long_edge = max(img.width, img.height)
+    if long_edge <= max_long_edge:
+        return screenshot_bytes, original_size, original_size
+
+    scale = max_long_edge / long_edge
+    new_w = max(int(round(img.width * scale)), 1)
+    new_h = max(int(round(img.height * scale)), 1)
+    resized = img.resize((new_w, new_h), Image.Resampling.LANCZOS)
+    buf = io.BytesIO()
+    resized.save(buf, format="PNG")
+    return buf.getvalue(), original_size, (new_w, new_h)
+
+
 class AnthropicComputerUseMixin:
     """Anthropic-specific request builders and execution loop."""
 
@@ -96,11 +128,7 @@ class AnthropicComputerUseMixin:
         # Downscale the screenshot for the API to reduce coordinate-mapping
         # errors caused by the model's internal image rendering.  The original
         # viewport size is preserved so coordinates can be scaled back.
-        api_screenshot, original_size, api_size = (
-            self._downscale_screenshot_for_anthropic(
-                screenshot, self._ANTHROPIC_MAX_SCREENSHOT_LONG_EDGE
-            )
-        )
+        api_screenshot, original_size, api_size = anthropic_screenshot(screenshot)
         # Fall back to the raw viewport when PIL cannot decode the screenshot.
         if api_size[0] <= 0:
             original_size = (viewport_width, viewport_height)
@@ -506,10 +534,8 @@ class AnthropicComputerUseMixin:
             else follow_up_batch.screenshot_bytes
         )
         # Downscale for the API to improve coordinate accuracy.
-        api_screenshot, fu_original_size, fu_api_size = (
-            self._downscale_screenshot_for_anthropic(
-                display_bytes, self._ANTHROPIC_MAX_SCREENSHOT_LONG_EDGE
-            )
+        api_screenshot, fu_original_size, fu_api_size = anthropic_screenshot(
+            display_bytes
         )
         if fu_api_size[0] <= 0:
             fu_original_size = (viewport_width, viewport_height)
@@ -838,45 +864,6 @@ class AnthropicComputerUseMixin:
                 except (TypeError, ValueError):
                     return None
         return None
-
-    # Maximum long-edge pixels for screenshots sent to Anthropic.  The computer
-    # toolset returns coordinates in the pixel space of the screenshots it is
-    # shown and rejects images above the model's size limits instead of
-    # downscaling them, so screenshots are pre-scaled here and the model's
-    # coordinates are scaled back to the device viewport before execution.
-    _ANTHROPIC_MAX_SCREENSHOT_LONG_EDGE: int = 1280
-
-    @staticmethod
-    def _downscale_screenshot_for_anthropic(
-        screenshot_bytes: bytes,
-        max_long_edge: int,
-    ) -> tuple[bytes, tuple[int, int], tuple[int, int]]:
-        """Return *(resized_png, original_size, resized_size)*.
-
-        If neither dimension exceeds *max_long_edge* the original bytes are
-        returned unchanged.  Falls back gracefully if PIL cannot decode the
-        image (e.g. minimal stubs used in tests).
-        """
-        try:
-            from PIL import Image
-
-            img = Image.open(io.BytesIO(screenshot_bytes))
-            original_size: tuple[int, int] = (img.width, img.height)
-        except Exception:
-            # Cannot decode -- pass through unchanged.
-            return screenshot_bytes, (0, 0), (0, 0)
-
-        long_edge = max(img.width, img.height)
-        if long_edge <= max_long_edge:
-            return screenshot_bytes, original_size, original_size
-
-        scale = max_long_edge / long_edge
-        new_w = max(int(round(img.width * scale)), 1)
-        new_h = max(int(round(img.height * scale)), 1)
-        resized = img.resize((new_w, new_h), Image.Resampling.LANCZOS)
-        buf = io.BytesIO()
-        resized.save(buf, format="PNG")
-        return buf.getvalue(), original_size, (new_w, new_h)
 
     @staticmethod
     def _rescale_coordinates(
