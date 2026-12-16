@@ -5,6 +5,25 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.10.0] - 2026-12-16
+
+### Added
+
+- Set `HAINDY_CU_LOCAL_OBSERVATION=true` to check the screen before input and wait for visible changes to settle on a single Linux X11 display, Android or compatible iOS targets. A changed target can stop a queued action. Fixed waits remain the default.
+- On X11, also set `HAINDY_CU_LOCAL_PRIMITIVES=true` to run exact navigation instructions such as `press tab` and `scroll down 120 pixels` without a planner request. HAINDY checks focus and still returns post-action evidence.
+- Set `HAINDY_OPENAI_CU_INITIAL_SCREENSHOT=true` to include an available full screenshot in the first OpenAI computer-use request. This can save a round trip at the cost of an extra image upload.
+- Session and batch logs now include timing for capture, provider calls, input dispatch and evidence delivery.
+
+### Changed
+
+- Screenshot requests skip the stabilization delay. The example configuration now matches the existing 2,000 ms default for other actions. Existing overrides still apply.
+- OpenAI computer use now sends each WebSocket request once and checks completed calls against the final response. If the stream breaks after submission, HAINDY stops without resending the request over HTTP.
+
+### Fixed
+
+- `act` and `explore` use the full screen captured after the last input, including when a provider first requested a screenshot. If capture fails, HAINDY reports the executed inputs and returns no screenshot instead of reusing an earlier image.
+- Incomplete responses and repeated provider call IDs stop the affected batch before input. Cancelling a Linux drag or key press releases held inputs.
+
 ## [0.9.0] - 2026-12-10
 
 ### Changed
