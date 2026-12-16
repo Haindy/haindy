@@ -43,3 +43,26 @@ jobs:
           cache: "pip"
       - run: pip install -r requirements.lock && pip install -e ".[dev]"
       - run: pytest --cov=haindy
+
+  surface:
+    name: Driver and exploration checks (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            drivers: tests/test_macos_driver.py tests/test_ios_driver.py
+          - os: windows-latest
+            drivers: tests/test_windows_driver.py
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: python -m pip install -r requirements.lock
+      - run: python -m pip install -e ".[dev]"
+      - run: python -m pytest --no-cov tests/test_grounded_explore.py ${{ matrix.drivers }}
