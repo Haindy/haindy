@@ -140,10 +140,16 @@ and [measurements](docs/research/INTERRUPTIBLE_CONTROL.md).
 
 ### Grounded exploration
 
-On Android with the default Google model for both agents, `explore` can
-choose a tap, swipe or contextual Back while assessing the screen. It
-checks a new screenshot before sending input and inspects the result.
-Typing and uncertain targets still use the computer-use planner.
+`explore` can select an input while assessing the screen. Automatic routing
+covers the benchmarked Google, OpenAI and Anthropic models on Android and
+the Google and Anthropic models on Linux/X11. The agent and computer-use
+roles must use the same provider and model.
+
+Desktop supports clicks, scrolling inside a pane, short drags and
+focus-checked navigation keys. Mobile supports taps and swipes, plus
+contextual Back on Android. HAINDY checks a fresh screenshot
+before input and inspects the result. Typing, uncertain targets and sensitive
+confirmations still use the computer-use planner.
 Set `HAINDY_CU_GROUNDED_EXPLORE=disabled` before opening a session to
 restore separate planning. See [eligibility and rollout](docs/RUNBOOK.md#grounded-exploration).
 Direct X11 commands are a separate option for `act`.

@@ -850,7 +850,8 @@ class Settings(BaseModel):
         description="Include an available full screenshot on the first OpenAI computer-use request",
     )
     cu_grounded_explore: Literal["auto", "enabled", "disabled"] = Field(
-        default="auto", description="Combine visual assessment and one input in explore"
+        default="auto",
+        description="Combine assessment and one explore input for benchmarked models and surfaces (auto), all eligible pairs (enabled), or none (disabled)",
     )
     cu_local_primitives: bool = Field(
         default=False,

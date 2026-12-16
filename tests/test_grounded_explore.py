@@ -44,10 +44,44 @@ def settings(tmp_path):
     )
 
 
+@pytest.mark.parametrize("provider", ["google", "openai", "anthropic"])
+@pytest.mark.parametrize(
+    "platform,backend,automatic",
+    [
+        ("linux", "desktop", {"google", "anthropic"}),
+        ("darwin", "desktop", set()),
+        ("win32", "desktop", set()),
+        ("linux", "mobile_adb", {"google", "openai", "anthropic"}),
+        ("darwin", "mobile_ios", set()),
+    ],
+)
+def test_rollout_matrix(settings, monkeypatch, platform, backend, automatic, provider):
+    settings.agent_provider = settings.cu_provider = provider
+    model = settings.get_provider_model(provider)
+    monkeypatch.setattr("sys.platform", platform)
+    assert eligible(settings, backend, model) is (provider in automatic)
+    settings.cu_grounded_explore = "disabled"
+    assert not eligible(settings, backend, model)
+    settings.cu_grounded_explore = "enabled"
+    assert eligible(settings, backend, model)
+    assert not eligible(settings, "unknown", model)
+    settings.cu_safety_policy = "error"
+    assert not eligible(settings, backend, model)
+
+
+def test_matching_unmeasured_model_is_opt_in(settings):
+    settings.agent_provider = settings.cu_provider = "openai"
+    settings.openai_model = settings.computer_use_model = "gpt-6.2-astra"
+    assert not eligible(settings, "mobile_adb", settings.openai_model)
+    settings.cu_grounded_explore = "enabled"
+    assert eligible(settings, "mobile_adb", settings.openai_model)
+    settings.computer_use_model = "gpt-6.2-sol"
+    assert not eligible(settings, "mobile_adb", settings.openai_model)
+
+
 def test_eligibility(settings):
     assert eligible(settings, "mobile_adb", DEFAULT_GOOGLE_MODEL)
     assert not eligible(settings, "mobile_adb", "other-model")
-    assert not eligible(settings, "desktop", DEFAULT_GOOGLE_MODEL)
     assert not eligible(settings, "mobile_ios", DEFAULT_GOOGLE_MODEL)
     for update in (
         {"agent_provider": "openai-codex"},

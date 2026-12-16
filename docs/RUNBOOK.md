@@ -478,12 +478,26 @@ restore fixed waits.
 
 Set `HAINDY_CU_GROUNDED_EXPLORE` or `computer_use.grounded_explore`
 before starting the daemon. The default `auto` uses combined decisions
-on Android with the default Google model. `enabled` opts other matching
-Google, OpenAI or Anthropic models into the same protocol. Desktop
-supports clicks, mobile adds swipes and Android adds system Back.
-The agent and computer-use provider and model must match. Domain
-restrictions, non-default safety policy and mixed providers retain
-separate planning. Use `disabled` and open a new session to roll back.
+for the exact combinations below. Both roles must use the same provider
+and model. A later model change needs its own measurements.
+
+| Platform | Google (`gemini-4-hydrogen`) | OpenAI (`gpt-6.2-sol`) | Anthropic (`claude-sonnet-5-5`) |
+| --- | --- | --- | --- |
+| Linux/X11 | Auto | Opt-in | Auto |
+| Android | Auto | Auto | Auto |
+| macOS, Windows, iOS | Opt-in | Opt-in | Opt-in |
+
+Use `enabled` to opt in other matching Google, OpenAI or Anthropic
+configurations. Domain restrictions, non-default safety policy and mixed
+providers or models retain separate planning. Set `disabled` and open
+a new session to roll back.
+
+Desktop supports clicks, bounded vertical scrolling at a point and short
+drags with both endpoints checked. Tab and arrow keys require a verified
+focused window before planning and again before dispatch. Mobile supports
+taps and swipes. Only Android supports system Back. Anthropic assessments
+use pixel coordinates in a scaled screenshot (up to 1,280 pixels on the
+long edge). Evidence and stale-target checks use the full image.
 
 A `grounded_input` timing entry identifies an assessment that supplied
 its own target. Each step still takes fresh before and after images.

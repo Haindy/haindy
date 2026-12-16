@@ -2,34 +2,39 @@
 
 from __future__ import annotations
 
+import sys
 from dataclasses import dataclass
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from haindy.config.settings import DEFAULT_GOOGLE_MODEL, Settings
+from haindy.config.settings import Settings
 from haindy.core.enhanced_types import EnhancedActionResult
 from haindy.runtime.observation import changed
+
+# Pin the measured versions. Changing a provider's default model must not
+# opt a new model into automatic execution without another benchmark.
+_AUTO_MODELS = {
+    ("mobile_adb", "google"): "gemini-4-hydrogen",
+    ("mobile_adb", "openai"): "gpt-6.2-sol",
+    ("mobile_adb", "anthropic"): "claude-sonnet-5-5",
+    ("linux", "google"): "gemini-4-hydrogen",
+    ("linux", "anthropic"): "claude-sonnet-5-5",
+}
 
 
 def eligible(settings: Settings, backend: str, model: str) -> bool:
     """Never silently substitute a different model, provider or access policy."""
     mode = settings.cu_grounded_explore
     provider = settings.cu_provider
+    surface = sys.platform if backend == "desktop" else backend
     return (
         mode != "disabled"
         and backend in {"desktop", "mobile_adb", "mobile_ios"}
         and provider == settings.agent_provider
         and provider in {"google", "openai", "anthropic"}
         and model == settings.get_provider_model(provider, computer_use=True)
-        and (
-            mode == "enabled"
-            or (
-                backend == "mobile_adb"
-                and provider == "google"
-                and model == DEFAULT_GOOGLE_MODEL
-            )
-        )
+        and (mode == "enabled" or _AUTO_MODELS.get((surface, provider)) == model)
         and settings.cu_safety_policy == "auto_approve"
         and not settings.actions_computer_tool_allowed_domains
         and not settings.actions_computer_tool_blocked_domains
