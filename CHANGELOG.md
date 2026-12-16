@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.10.1] - 2026-12-16
+
+### Changed
+
+- Android `explore` can choose a tap, swipe or contextual Back while assessing the screen. This saves a separate targeting request on eligible steps when both providers use the default Google model. Typing and uncertain actions still use the computer-use planner.
+- Grounded exploration checks the screen again before input, bounds repeated navigation and uses shorter vertical swipes with a controlled duration. Replay preserves that duration.
+
+### Configuration
+
+- Set `HAINDY_CU_GROUNDED_EXPLORE=disabled` and start a new session to restore separate planning. The default is `auto`. Other matching providers and supported surfaces can opt in with `enabled`. See the [runbook](docs/RUNBOOK.md#grounded-exploration).
+
 ## [0.10.0] - 2026-12-16
 
 ### Added
