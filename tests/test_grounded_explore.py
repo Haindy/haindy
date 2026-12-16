@@ -12,7 +12,7 @@ from haindy.agents.computer_use.grounded import GroundedInput, GroundedStep, eli
 from haindy.config.settings import DEFAULT_GOOGLE_MODEL, load_settings
 from haindy.config.settings_file import flatten_settings_dict
 from haindy.tool_call_mode.models import ExploreTaskStatus, ToolCallRequest
-from tests.test_local_observation import TINY, A, B, png
+from tests.test_local_observation import TINY, A, B, Clock, png
 from tests.test_tool_call_mode_runtime import _make_runtime
 
 pytest_plugins = ("tests.computer_use_session_support",)
@@ -254,6 +254,78 @@ async def test_delegate_cannot_bypass_back_guard(setup, mock_browser):
         assert turn.status == "failed"
         assert "fresh exploration" in turn.error_message
     mock_browser.press_key.assert_not_awaited()
+
+
+# A moving strip is large enough to trip the ordinary whole-frame guard.
+EDGE = png(rect=(18, 80, 21, 340))
+
+
+@pytest.mark.parametrize("backend", ["desktop", "mobile_adb"])
+async def test_stationary_target_on_animated_border(setup, mock_browser, backend):
+    setup.backend = backend
+    setup.settings.cu_grounded_explore = "enabled"
+    mock_browser.screenshot.side_effect = [EDGE, B]
+    result = await run(setup, [answer(), answer(terminal=True)])
+    assert result.explore_status == ExploreTaskStatus.GOAL_REACHED, result.response
+    mock_browser.click.assert_awaited_once_with(320, 240, button="left", click_count=1)
+    assert setup.awareness_agent.call_model.await_count == 2
+    assert mock_browser.screenshot.await_count == 2
+
+
+async def test_animated_border_with_local_observation(setup, mock_browser):
+    clock = Clock()
+    after = png("green", rect=(18, 90, 21, 350))
+
+    def frame(ms):
+        if not mock_browser.click.await_count:
+            return EDGE
+        return after if ms % 200 else B
+
+    mock_browser.screenshot.return_value = A
+    mock_browser.observation = clock.owner(frame)
+    result = await run(setup, [answer(), answer(terminal=True)])
+    assert result.explore_status == ExploreTaskStatus.GOAL_REACHED, result.response
+    mock_browser.click.assert_awaited_once()
+    assert 400 <= clock.ms <= 510
+
+
+async def test_animated_border_is_not_progress(setup, mock_browser):
+    mock_browser.screenshot.side_effect = [A, EDGE, EDGE, A]
+    result = await run(setup, [answer()] * 3)
+    assert result.explore_status == ExploreTaskStatus.STUCK
+    assert mock_browser.click.await_count == 2
+
+
+@pytest.mark.parametrize("kind", ["back", "drag", "click", "scroll_down", "press_tab"])
+def test_edge_motion_only_for_stationary_clicks(kind):
+    cmd = GroundedInput.model_validate(answer(kind)["content"]["input"])
+    backend = "desktop" if kind in {"scroll_down", "press_tab"} else "mobile_adb"
+    step = GroundedStep(cmd, A, backend, DEFAULT_GOOGLE_MODEL)
+    assert (step.current_action(EDGE, (640, 480)) is not None) == (kind == "click")
+
+
+@pytest.mark.parametrize(
+    "unsafe",
+    [
+        TINY,  # Native target changed below thumbnail resolution.
+        png(size=(480, 640)),
+        png(rect=(18, 80, 70, 120)),  # Small solid panel near an edge.
+        png(rect=(180, 90, 183, 350)),  # Thin motion in the center.
+        png(rect=(0, 0, 100, 479)),  # Drawer covering the left edge.
+    ],
+)
+def test_edge_motion_does_not_hide_stale_input(unsafe):
+    cmd = GroundedInput.model_validate(answer()["content"]["input"])
+    step = GroundedStep(cmd, EDGE, "mobile_adb", DEFAULT_GOOGLE_MODEL)
+    assert step.current_action(unsafe, (640, 480)) is None
+
+
+def test_click_target_in_animated_edge_is_stale():
+    cmd = GroundedInput.model_validate(answer()["content"]["input"]).model_copy(
+        update={"x": 32}
+    )
+    step = GroundedStep(cmd, A, "mobile_adb", DEFAULT_GOOGLE_MODEL)
+    assert step.current_action(EDGE, (640, 480)) is None
 
 
 async def test_repeated_layout_changes_are_bounded(setup, mock_browser):

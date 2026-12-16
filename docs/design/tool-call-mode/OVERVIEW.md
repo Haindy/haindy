@@ -232,8 +232,13 @@ Exit codes mirror status: 0 for `success`, 1 for `failure` or `error`.
 On eligible runs, Awareness can bind one visible input to the current
 in-progress item in its structured response. The action agent still owns
 execution. It compares a fresh full screenshot against the planning frame
-inside the device lock and drops stale decisions. No queued sequence survives
-a screen change. Unsupported interactions, including text entry, use the
+inside the device lock and drops stale decisions. A click can survive
+sparse, thin differences at the frame edges only if its native target
+neighborhood is identical and the central layout is stable. This applies
+both to the initial comparison and to optional local observation. Edge
+motion alone cannot reset the repeated-click limit or establish success.
+Other inputs and replay retain their original checks. No retry count
+authorizes a stale action. Unsupported interactions, including text entry, use the
 configured computer-use planner. Terminal answers never dispatch input.
 Independent test assertions and literal X11 `act` routing are unchanged.
 

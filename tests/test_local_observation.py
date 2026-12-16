@@ -116,6 +116,25 @@ async def test_settling(scenario, outcome, low, high):
     assert not owner.history
 
 
+async def test_edge_motion_tolerance_is_opt_in_and_never_ignores_target():
+    edge = png(rect=(18, 80, 21, 340))
+    owner = Clock().owner(lambda ms: edge)
+    async with owner:
+        _, stale = await owner.preflight(A, POINT)
+        assert stale
+        _, stale = await owner.preflight(A, POINT, allow_edge_motion=True)
+        assert not stale
+        _, stale = await owner.preflight(A, (20, 120), allow_edge_motion=True)
+        assert stale
+
+
+def test_distributed_edge_motion_has_a_total_area_limit():
+    image = Image.new("RGB", (640, 480), "white")
+    for x in range(10, 124, 30):
+        ImageDraw.Draw(image).line((x, 0, x, 479), fill="black", width=5)
+    assert changed(A, encode_png(image), POINT, allow_edge_motion=True)
+
+
 async def test_late_capture_disconnect_and_new_owner():
     gate = asyncio.Event()
     started = asyncio.Event()

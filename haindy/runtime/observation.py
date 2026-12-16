@@ -12,13 +12,14 @@ from dataclasses import dataclass
 from types import TracebackType
 from typing import Any, Literal, Self
 
-from PIL import Image, ImageChops
+from PIL import Image, ImageChops, ImageFilter, ImageOps
 
 from haindy.monitoring import loop_timing
 
 Point = tuple[int, int] | None
 Outcome = Literal["stable", "unchanged", "timeout", "fresh"]
 MAX_PIXELS = 16_777_216
+MIN_CHANNEL_DELTA = 12
 
 
 @dataclass(frozen=True)
@@ -65,7 +66,32 @@ def _signature(image: Image.Image, target: Point) -> tuple[Image.Image, bytes]:
     return image.convert("RGB"), roi
 
 
-def changed(before: bytes, after: bytes, target: Point = None) -> bool:
+def _sparse_edge_motion(
+    red: Image.Image, green: Image.Image, blue: Image.Image
+) -> bool:
+    """Recognize thin peripheral animation on the reduced frame only."""
+    peak = ImageChops.lighter(red, ImageChops.lighter(green, blue))
+    mask = peak.point(lambda value: 255 if value >= MIN_CHANNEL_DELTA else 0)
+    width, height = mask.size
+    # Require an unchanged central 60% on each axis and at most 3% motion.
+    x, y = width // 5, height // 5
+    if mask.crop((x, y, width - x, height - y)).getbbox():
+        return False
+    if mask.histogram()[255] * 100 > 3 * width * height:
+        return False
+    # Even small panels can fit this budget. Reject clusters occupying more
+    # than half a 7x7 window. Zero padding avoids replicating the outer pixel.
+    density = ImageOps.expand(mask, 3).filter(ImageFilter.BoxBlur(3))
+    return not any(density.histogram()[128:])
+
+
+def changed(
+    before: bytes,
+    after: bytes,
+    target: Point = None,
+    *,
+    allow_edge_motion: bool = False,
+) -> bool:
     """Compare visible layout and the native-resolution target neighborhood."""
     if before == after:
         return False
@@ -77,7 +103,13 @@ def changed(before: bytes, after: bytes, target: Point = None) -> bool:
         if roi_a != roi_b:
             return True
         diff = ImageChops.difference(small_a, small_b)
-        return sum(sum(channel.histogram()[12:]) for channel in diff.split()) >= 96
+        channels = diff.split()
+        if (
+            sum(sum(channel.histogram()[MIN_CHANNEL_DELTA:]) for channel in channels)
+            < 96
+        ):
+            return False
+        return not allow_edge_motion or not _sparse_edge_motion(*channels)
 
 
 class Observation:
@@ -183,16 +215,20 @@ class Observation:
         return frame
 
     async def preflight(
-        self, planned: bytes | None, target: Point
+        self, planned: bytes | None, target: Point, *, allow_edge_motion: bool = False
     ) -> tuple[Frame, bool]:
         """Check the model's full planning image immediately before input."""
         current = await self.sample()
         with loop_timing.Phase("revalidate") as event:
-            stale = planned is None or changed(planned, current.png, target)
+            stale = planned is None or changed(
+                planned, current.png, target, allow_edge_motion=allow_edge_motion
+            )
             event["stale"] = stale
         return current, stale
 
-    async def settle(self, before: Frame, target: Point = None) -> Selection:
+    async def settle(
+        self, before: Frame, target: Point = None, *, allow_edge_motion: bool = False
+    ) -> Selection:
         """Select only a full frame whose capture began after dispatch."""
         if not self.history or self.history[-1] is not before:
             raise ObsoleteFrame("Input belongs to another capture burst")
@@ -218,7 +254,9 @@ class Observation:
                     break
                 if frame.started < start or frame.surface != before.surface:
                     raise ObsoleteFrame("Capture predates input or changed device")
-                if changed(previous.png, frame.png, target):
+                if changed(
+                    previous.png, frame.png, target, allow_edge_motion=allow_edge_motion
+                ):
                     moved = True
                     quiet_since = frame.started
                 elif moved and frame.started - quiet_since >= 0.4:

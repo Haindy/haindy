@@ -115,11 +115,19 @@ class ComputerUseActionMixin:
             async with observer if observe_input and observer else nullcontext():
                 before: Frame | None = None
                 point: Point = None
+                allow_edge_motion = False
                 if observer and observe_input:
                     point = await self._observation_target(
                         turn, normalized_coords, cache_label, cache_action, use_cache
                     )
-                    before, stale = await observer.preflight(self._planning_png, point)
+                    allow_edge_motion = (
+                        turn.action_type == "click"
+                        and turn.metadata.get("route") == "grounded"
+                        and point is not None
+                    )
+                    before, stale = await observer.preflight(
+                        self._planning_png, point, allow_edge_motion=allow_edge_motion
+                    )
                     if self._planning_surface != (observer, before.surface):
                         raise ObsoleteFrame("The planning session or device changed")
                     if stale or (
@@ -167,7 +175,9 @@ class ComputerUseActionMixin:
                         if turn.action_type in {"move", "move_mouse", "hover_at"}:
                             selected = Selection(await observer.sample(), "fresh")
                         else:
-                            selected = await observer.settle(before, point)
+                            selected = await observer.settle(
+                                before, point, allow_edge_motion=allow_edge_motion
+                            )
                         turn.metadata["observation"] = selected.outcome
                     elif not observer and turn.action_type != "screenshot":
                         await self._post_action_wait()

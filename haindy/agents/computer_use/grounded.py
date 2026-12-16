@@ -179,7 +179,11 @@ class GroundedStep:
                 self.frame, fresh, (action["end_x"], action["end_y"])
             ):
                 return None
-        return None if changed(self.frame, fresh, point) else action
+        if changed(
+            self.frame, fresh, point, allow_edge_motion=self.command.kind == "click"
+        ):
+            return None
+        return action
 
 
 @dataclass
@@ -248,7 +252,9 @@ class ExplorationProgress:
                 self.previous_back = True
             elif inputs - {"wait", "wait_5_seconds", "screenshot"}:
                 self.previous_back = False
-            if command.kind == "click" and not changed(self.frame, fresh):
+            if command.kind == "click" and not changed(
+                self.frame, fresh, allow_edge_motion=True
+            ):
                 self.stationary_clicks = (
                     self.stationary_clicks + 1 if self.same_click(command) else 1
                 )
