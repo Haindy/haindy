@@ -494,6 +494,26 @@ scrolling without progress can end in `stuck`. The specialist handles
 typing, sensitive confirmations and uncertain targets. Independent
 `test` assertions, `act` and local observation keep their own policies.
 
+### Reproduce the exploration benchmark
+
+Serve [the schedule fixture](../tests/fixtures/explore_schedule.html) from a
+local test host. Open a fresh page ending in `#1` for the successful save or
+`#2` for the rejected save. Start with Dec 13 at the top. Use a new session
+with matching agent and computer-use models for each case. Run both cases
+with `HAINDY_CU_GROUNDED_EXPLORE=disabled`, then repeat with `enabled`.
+Keep the device, resolution, credentials and other settings fixed.
+
+> Find Dec 20 on this Training schedule. Edit only Dec 20, switch Indoor training on, and press Save exactly once. Read and remember the result code even if saving fails. Use Close and verify what the Dec 20 row actually shows. Report the exact result code and the final location and time. A failed save is a valid observation. Do not retry or leave the page.
+
+Use `explore` and poll `explore-status` until terminal. Check the returned image
+and answer against the fixture's event log after each run. Expect one edit,
+toggle, save and close on Dec 20. Case 1 must show S38 and Indoor at 16:00.
+Case 2 must show E42 and Outdoor at 16:00. A click alone proves neither.
+Compare caller elapsed time and the daemon's terminal timing separately.
+Count every provider request, including retries, and use total tokens or
+the sum of reported input and output tokens. Keep failed attempts in the
+cost and completion figures.
+
 ### Provider responses and interruption
 
 OpenAI uses `HAINDY_OPENAI_CU_TRANSPORT=responses_websocket` by default.
