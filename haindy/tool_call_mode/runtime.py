@@ -18,6 +18,11 @@ from haindy.agents.awareness_agent import (
     AwarenessAssessment,
     AwarenessTodoItem,
 )
+from haindy.agents.computer_use.grounded import (
+    ExplorationProgress,
+    GroundedStep,
+    eligible,
+)
 from haindy.agents.test_planner import TestPlannerAgent
 from haindy.agents.test_runner import TestRunner
 from haindy.config.settings import Settings, get_settings
@@ -916,10 +921,16 @@ class ToolCallSessionRuntime:
         assert self.awareness_agent is not None
         assert self.action_agent is not None
 
+        model = getattr(self.awareness_agent, "model", "")
+        combined = eligible(self.settings, self.backend, model)
+        context = self._tool_context("explore")
+        if combined:
+            context["grounded_explore"] = True
+        progress = ExplorationProgress(initial_screenshot)
         assessment = await self.awareness_agent.bootstrap(
             goal=goal,
             screenshot=initial_screenshot,
-            context=self._tool_context("explore"),
+            context=context,
         )
         self._apply_awareness_assessment(state, assessment)
         if state.status != ExploreTaskStatus.IN_PROGRESS:
@@ -940,12 +951,26 @@ class ToolCallSessionRuntime:
             _attempt_counts[action_key] = _attempt_counts.get(action_key, 0) + 1
             consecutive_attempts = _attempt_counts[action_key]
 
+            command = assessment.next_input if combined else None
+            if command and (reason := progress.stop_reason(command)):
+                state.status = ExploreTaskStatus.STUCK
+                state.current_focus = None
+                state.exit_reason = ExitReason.STUCK
+                state.response = reason
+                return
             state.screenshot_path = None
             self.metadata.latest_screenshot_path = None
-            result = await self.action_agent.execute_tool_instruction(
-                next_action.action,
-                test_context=self._tool_context("explore"),
-            )
+            if command and command.kind != "delegate":
+                result = await self.action_agent.execute_tool_instruction(
+                    next_action.action,
+                    test_context=context,
+                    grounded=GroundedStep(command, progress.frame, self.backend, model),
+                )
+            else:
+                result = await self.action_agent.execute_tool_instruction(
+                    next_action.action,
+                    test_context=context,
+                )
             state.actions_taken += self._count_action_result_actions(result)
             if result.terminal_failure_code == "post_action_evidence_failed":
                 state.status = ExploreTaskStatus.ERROR
@@ -964,7 +989,11 @@ class ToolCallSessionRuntime:
             if result.terminal_failure_code in {
                 "observation_timeout",
                 "dispatch_uncertain",
-            }:
+            } or (
+                combined
+                and not result.overall_success
+                and result.terminal_failure_code != "stale_target"
+            ):
                 state.status = ExploreTaskStatus.ERROR
                 state.exit_reason = self._action_failure_reason(result)
                 state.current_focus = None
@@ -978,9 +1007,13 @@ class ToolCallSessionRuntime:
                 instruction=next_action.action,
             )
             assess_context = {
-                **self._tool_context("explore"),
+                **context,
                 "consecutive_attempts_on_current_action": consecutive_attempts,
             }
+            if command:
+                assess_context.update(
+                    progress.update(command, result, screenshot_bytes)
+                )
             assessment = await self.awareness_agent.assess(
                 goal=goal,
                 screenshot=screenshot_bytes,

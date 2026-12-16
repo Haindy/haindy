@@ -101,6 +101,11 @@ def normalize_driver_action(raw: dict[str, Any]) -> dict[str, Any]:
             "start_y": start_y,
             "end_x": end_x,
             "end_y": end_y,
+            **(
+                {"steps": max(1, _require_int(raw["steps"], field="steps"))}
+                if "steps" in raw
+                else {}
+            ),
         }
 
     if action_type == "scroll_by_pixels":
@@ -164,6 +169,7 @@ async def replay_driver_actions(
                 action["start_y"],
                 action["end_x"],
                 action["end_y"],
+                **({"steps": action["steps"]} if "steps" in action else {}),
             )
         elif action_type == "scroll_by_pixels":
             coro = driver.scroll_by_pixels(

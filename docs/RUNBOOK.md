@@ -474,6 +474,26 @@ in timing logs. Set `HAINDY_CU_LOCAL_PRIMITIVES=false` and restart the
 session to resume normal planning. Turn observation off separately to
 restore fixed waits.
 
+### Grounded exploration
+
+Set `HAINDY_CU_GROUNDED_EXPLORE` or `computer_use.grounded_explore`
+before starting the daemon. The default `auto` uses combined decisions
+on Android with the default Google model. `enabled` opts other matching
+Google, OpenAI or Anthropic models into the same protocol. Desktop
+supports clicks, mobile adds swipes and Android adds system Back.
+The agent and computer-use provider and model must match. Domain
+restrictions, non-default safety policy and mixed providers retain
+separate planning. Use `disabled` and open a new session to roll back.
+
+A `grounded_input` timing entry identifies an assessment that supplied
+its own target. Each step still takes fresh before and after images.
+HAINDY discards a decision when the screen changes during planning.
+Inspect the latest image after a stop. Never retry a navigation or
+submission automatically after uncertain delivery. Repeated Back and
+scrolling without progress can end in `stuck`. The specialist handles
+typing, sensitive confirmations and uncertain targets. Independent
+`test` assertions, `act` and local observation keep their own policies.
+
 ### Provider responses and interruption
 
 OpenAI uses `HAINDY_OPENAI_CU_TRANSPORT=responses_websocket` by default.

@@ -310,6 +310,23 @@ class ComputerUseActionMixin:
                     raise ComputerUseExecutionError(
                         "Command deadline expired before input."
                     )
+                if (
+                    environment == "mobile_adb"
+                    and metadata.get("grounded_explore")
+                    and turn.metadata.get("route") != "grounded"
+                    and action_type in {"go_back", "keypress", "key_combination"}
+                ):
+                    requested_keys = "+".join(
+                        self._resolve_key_sequence(action, metadata)
+                    ).lower()
+                    if (
+                        action_type == "go_back"
+                        or "back" in requested_keys.split("+")
+                        or requested_keys in {"alt+left", "alt+arrowleft"}
+                    ):
+                        raise ComputerUseExecutionError(
+                            "Android Back requires a fresh exploration decision."
+                        )
                 if primitive and not primitive.current(self._automation_driver):
                     turn.metadata["observation"] = "stale_target"
                     raise ComputerUseExecutionError(

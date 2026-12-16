@@ -6,6 +6,7 @@ import asyncio
 import logging
 import random
 from typing import Any
+from uuid import uuid4
 
 from openai import AsyncOpenAI
 
@@ -40,6 +41,7 @@ from .common import (
     normalize_response,
 )
 from .google_mixin import GoogleComputerUseMixin, genai
+from .grounded import GroundedStep, eligible
 from .openai_mixin import OpenAIComputerUseMixin
 from .primitives import Primitive, parse_primitive
 from .support_mixin import ComputerUseSupportMixin
@@ -495,6 +497,77 @@ class ComputerUseSession(
                 "Computer Use step reflection timed out after "
                 f"{effective_timeout_seconds:.1f} seconds."
             ) from exc
+
+    async def run_grounded(
+        self, step: GroundedStep, screenshot: bytes, metadata: dict[str, Any]
+    ) -> ComputerUseSessionResult:
+        """Dispatch one complete awareness decision using the usual CU safeguards."""
+        result = ComputerUseSessionResult()
+        self.begin_step_scope()
+        try:
+            if (
+                metadata.get("interaction_mode") != "execute"
+                or metadata.get("environment") != step.backend
+                or self._provider != self._settings.cu_provider
+                or self._model != step.model
+                or not eligible(self._settings, step.backend, step.model)
+            ):
+                raise ComputerUseExecutionError(
+                    "Grounded exploration is not authorized."
+                )
+            self._interaction_constraints = InteractionConstraints.from_text(
+                metadata["step_goal"]
+            ).apply_overrides(metadata)
+            self._maybe_seed_initial_keyframe(screenshot)
+            if self._current_keyframe is None:
+                raise ComputerUseExecutionError("Missing visual evidence.")
+            if (
+                step.command.kind == "drag"
+                and self._interaction_constraints.disallow_scroll
+            ):
+                raise ComputerUseExecutionError("Step context prohibits swiping.")
+            size = self._current_keyframe.screen_size
+            action = step.current_action(screenshot, size)
+            if (
+                action is None
+                or size != await self._automation_driver.get_viewport_size()
+            ):
+                self._mark_terminal_failure(
+                    result=result,
+                    code="stale_target",
+                    reason="Screen changed during planning. No input sent. Reassess.",
+                )
+                result.final_artifact_frame = self._current_keyframe
+                return result
+            turn = ComputerToolTurn(
+                call_id=uuid4().hex, action_type=action["type"], parameters=action
+            )
+            _inject_context_metadata(turn, metadata)
+            turn.metadata["route"] = "grounded"
+            if self._should_abort_on_safety(turn, result):
+                return result
+            with loop_timing.Phase("grounded_input"):
+                await self._execute_tool_action(
+                    turn=turn,
+                    metadata=metadata,
+                    turn_index=1,
+                    environment=step.backend,
+                    use_cache=False,
+                )
+            if self._record_action_result(result, turn):
+                if turn.status != "executed":
+                    self._mark_terminal_failure(
+                        result=result,
+                        code="dispatch_uncertain",
+                        reason="Input could not be confirmed. Stopped without retrying.",
+                    )
+                else:
+                    result.final_output = (
+                        "Input sent. Check the current screen for the outcome."
+                    )
+            return result
+        finally:
+            await self.close()
 
     async def run_primitive(
         self, command: Primitive, screenshot: bytes, metadata: dict[str, Any]

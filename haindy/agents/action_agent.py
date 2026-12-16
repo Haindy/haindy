@@ -13,6 +13,7 @@ from typing import Any
 from openai import AsyncOpenAI
 
 from haindy.agents.computer_use import ComputerUseExecutionError, ComputerUseSession
+from haindy.agents.computer_use.grounded import GroundedStep
 from haindy.agents.computer_use.primitives import authorize
 from haindy.config.settings import get_settings
 from haindy.core.coordinate_cache import CoordinateCache
@@ -252,6 +253,11 @@ class ActionAgent:
         )
         app_package = str(context_lookup.get("app_package") or "").strip()
         app_activity = str(context_lookup.get("app_activity") or "").strip()
+        if (
+            context_lookup.get("grounded_explore")
+            and context_lookup.get("tool_mode_command") == "explore"
+        ):
+            metadata["grounded_explore"] = True
         if app_package:
             metadata["app_package"] = app_package
         if app_activity:
@@ -877,6 +883,11 @@ Respond with JSON only:
                         "start_y": start_y,
                         "end_x": end_x,
                         "end_y": end_y,
+                        **(
+                            {"steps": params["steps"]}
+                            if meta.get("route") == "grounded"
+                            else {}
+                        ),
                     }
                 )
             elif action_type == "scroll":
@@ -1072,6 +1083,7 @@ Respond with JSON only:
         record_driver_actions: bool = False,
         step_session: ActionAgentStepSession | None = None,
         stop_after_actions: bool = False,
+        grounded: GroundedStep | None = None,
     ) -> EnhancedActionResult:
         """Execute an action using the Computer Use tool and return a rich result."""
         if not self.automation_driver:
@@ -1139,7 +1151,7 @@ Respond with JSON only:
             else self._new_computer_use_session(
                 debug_logger,
                 environment=environment,
-                local=primitive is not None,
+                local=primitive is not None or grounded is not None,
             )
         )
 
@@ -1161,7 +1173,21 @@ Respond with JSON only:
 
         start_ts = time.perf_counter()
         try:
-            if primitive is not None:
+            if grounded is not None:
+                if (
+                    not stop_after_actions
+                    or screenshot is not None
+                    or step_session
+                    or context_lookup.get("tool_mode_command") != "explore"
+                ):
+                    raise ComputerUseExecutionError(
+                        "Grounded inputs require an exploration step."
+                    )
+                session_result = await session.run_grounded(
+                    grounded, initial_screenshot, session_metadata
+                )
+                record_driver_actions = True
+            elif primitive is not None:
                 session_result = await session.run_primitive(
                     primitive, initial_screenshot, session_metadata
                 )
@@ -1374,6 +1400,7 @@ Respond with JSON only:
         record_driver_actions: bool = False,
         step_session: ActionAgentStepSession | None = None,
         stop_after_actions: bool = False,
+        grounded: GroundedStep | None = None,
     ) -> EnhancedActionResult:
         """Execute an action through Computer Use (except explicit skip-navigation)."""
         self.reset_conversation()
@@ -1398,6 +1425,7 @@ Respond with JSON only:
                     record_driver_actions=record_driver_actions,
                     step_session=step_session,
                     stop_after_actions=stop_after_actions,
+                    grounded=grounded,
                 )
             except ComputerUseExecutionError:
                 logger.error(
@@ -1483,6 +1511,7 @@ Respond with JSON only:
         *,
         test_context: dict[str, Any] | None = None,
         screenshot: bytes | None = None,
+        grounded: GroundedStep | None = None,
     ) -> EnhancedActionResult:
         """Execute one direct free-form tool-call instruction."""
         step = self._build_tool_mode_step(instruction, observe_only=False)
@@ -1491,6 +1520,7 @@ Respond with JSON only:
             test_context=test_context or {},
             screenshot=screenshot,
             stop_after_actions=True,
+            grounded=grounded,
         )
 
     async def observe_current_screen(

@@ -226,3 +226,20 @@ Exit codes mirror status: 0 for `success`, 1 for `failure` or `error`.
 | **Awareness Agent** | The agent that owns the `explore` loop. Maintains a living TODO list, assesses each screenshot, detects human intervention, and calls the Action Agent directly. Only used in tool call mode. |
 | **TODO list** | A mutable list of concrete actions the Awareness Agent plans to take next. Items have a status (`pending`, `in_progress`, `done`, `skipped`) and the Awareness Agent may add, reorder, or skip items on every iteration as it learns more about the app. Exposed via the `explore-status` response. |
 | **exit_reason** | The `meta` field explaining why a command terminated. Sync commands: `completed`, `element_not_found`, `command_timeout`, `agent_error`, `device_error`, `session_busy`. Async dispatch: `dispatched`. Background task results: `completed`, `assertion_failed`, `max_steps_reached`, `stuck`, `goal_reached`, `aborted`, `timeout`, `agent_error`, `device_error`. |
+
+### Grounded exploration
+
+On eligible runs, Awareness can bind one visible input to the current
+in-progress item in its structured response. The action agent still owns
+execution. It compares a fresh full screenshot against the planning frame
+inside the device lock and drops stale decisions. No queued sequence survives
+a screen change. Unsupported interactions, including text entry, use the
+configured computer-use planner. Terminal answers never dispatch input.
+Independent test assertions and literal X11 `act` routing are unchanged.
+
+Each step uses its own post-input screenshot for the next assessment. A
+failed capture or uncertain dispatch ends the run. Back requires a fresh
+decision, a visible dismissal or navigation context and a different intervening
+action before another Back. Bounded vertical swipes leave overlap between
+screens. The model checks the requested text and surrounding context after
+each move and reports uncertainty when progress stops.
