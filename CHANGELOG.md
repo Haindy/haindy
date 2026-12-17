@@ -5,6 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.1] - 2026-12-17
+
+### Changed
+
+- `explore` keeps earlier observations locally and asks the model for the next action and new facts. This reduces the time spent rewriting the plan.
+- When a scroll passes the target, `explore` uses a shorter swipe or a single wheel increment to correct it. After two consecutive reversals it stops scrolling to avoid a loop.
+- Quote the desired value in the goal to let `explore` replace simple text in a focused single-line field in one action. It checks the full value on screen before continuing and stops if the edit cannot be verified.
+- These improvements run automatically on Android and Linux/X11 for [benchmarked Google, OpenAI and Anthropic models](docs/RUNBOOK.md#grounded-exploration) when both roles match. On macOS, Windows, iOS or other matching models, set `HAINDY_CU_GROUNDED_EXPLORE=enabled` before starting a session to opt in.
+
 ## [0.11.0] - 2026-12-17
 
 ### Added
