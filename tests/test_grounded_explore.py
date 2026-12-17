@@ -48,7 +48,7 @@ def settings(tmp_path):
 @pytest.mark.parametrize(
     "platform,backend,automatic",
     [
-        ("linux", "desktop", {"google", "anthropic"}),
+        ("linux", "desktop", {"google", "openai", "anthropic"}),
         ("darwin", "desktop", set()),
         ("win32", "desktop", set()),
         ("linux", "mobile_adb", {"google", "openai", "anthropic"}),
@@ -827,22 +827,24 @@ async def test_lost_provider_after_replace_never_retypes_or_saves(setup, mock_br
 
 @pytest.mark.parametrize("provider", ["google", "openai", "anthropic"])
 @pytest.mark.parametrize(
-    "platform,backend",
+    "platform,backend,mode",
     [
-        ("linux", "desktop"),
-        ("darwin", "desktop"),
-        ("win32", "desktop"),
-        ("linux", "mobile_adb"),
-        ("darwin", "mobile_ios"),
+        ("linux", "desktop", "auto"),
+        ("linux", "mobile_adb", "auto"),
+        ("linux", "desktop", "enabled"),
+        ("darwin", "desktop", "enabled"),
+        ("win32", "desktop", "enabled"),
+        ("linux", "mobile_adb", "enabled"),
+        ("darwin", "mobile_ios", "enabled"),
     ],
 )
 async def test_compact_replacement_across_surfaces(
-    setup, mock_browser, monkeypatch, platform, backend, provider
+    setup, mock_browser, monkeypatch, platform, backend, mode, provider
 ):
     """Use the provider's coordinate convention, then assert real driver calls."""
     monkeypatch.setattr("sys.platform", platform)
     setup.backend = backend
-    setup.settings.cu_grounded_explore = "enabled"
+    setup.settings.cu_grounded_explore = mode
     setup.settings.agent_provider = setup.settings.cu_provider = provider
     setup.awareness_agent.model = setup.settings.get_provider_model(provider)
     mock_browser.input_focus.return_value = (42,)
@@ -1088,12 +1090,10 @@ async def test_compact_replacement_stops_on_partial_readback(
 
 @pytest.mark.parametrize("provider", ["google", "openai", "anthropic"])
 def test_compact_opt_in_never_weakens_policy_or_mixed_roles(settings, provider):
-    from haindy.agents.computer_use.grounded import compact_eligible
-
     settings.agent_provider = settings.cu_provider = provider
     settings.cu_grounded_explore = "enabled"
     model = settings.get_provider_model(provider)
-    assert compact_eligible(settings, "mobile_ios", model)
+    assert eligible(settings, "mobile_ios", model)
     for update in (
         {"cu_grounded_explore": "disabled"},
         {"agent_provider": "openai-codex"},
@@ -1102,7 +1102,5 @@ def test_compact_opt_in_never_weakens_policy_or_mixed_roles(settings, provider):
         {"actions_computer_tool_blocked_domains": ["local"]},
         {"actions_computer_tool_max_turns": 0},
     ):
-        assert not compact_eligible(
-            settings.model_copy(update=update), "mobile_ios", model
-        )
-    assert not compact_eligible(settings, "desktop", "another-model")
+        assert not eligible(settings.model_copy(update=update), "mobile_ios", model)
+    assert not eligible(settings, "desktop", "another-model")

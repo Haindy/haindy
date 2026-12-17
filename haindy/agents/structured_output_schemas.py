@@ -250,7 +250,6 @@ def grounded_assessment_format(
     backend: str,
     *,
     keyboard: bool,
-    compact: bool = False,
     choices: tuple[str, ...] = (),
     readback: bool = False,
 ) -> dict[str, Any]:
@@ -274,16 +273,15 @@ def grounded_assessment_format(
         "end_x": _integer_schema(),
         "end_y": _integer_schema(),
     }
-    if compact:
-        del properties["todo"], properties["current_focus"]
-        if choices and (backend != "desktop" or keyboard):
-            kinds.append("replace_text")
-            inputs["text"] = {"type": "string", "enum": ["", *choices]}
-        if choices or readback:
-            properties["focused_value"] = {"type": ["string", "null"]}
+    del properties["todo"], properties["current_focus"]
+    if choices and (backend != "desktop" or keyboard):
+        kinds.append("replace_text")
+        inputs["text"] = {"type": "string", "enum": ["", *choices]}
+    if choices or readback:
+        properties["focused_value"] = {"type": ["string", "null"]}
     properties["input"] = _object_schema(inputs)
     return build_json_schema_response_format(
-        "haindy_compact_decision" if compact else "haindy_grounded_assessment_v2",
+        "haindy_compact_decision",
         _object_schema(properties),
     )
 

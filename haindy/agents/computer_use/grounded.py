@@ -19,6 +19,7 @@ _AUTO_MODELS = {
     ("mobile_adb", "openai"): "gpt-6.2-sol",
     ("mobile_adb", "anthropic"): "claude-sonnet-5-5",
     ("linux", "google"): "gemini-4-hydrogen",
+    ("linux", "openai"): "gpt-6.2-sol",
     ("linux", "anthropic"): "claude-sonnet-5-5",
 }
 
@@ -39,19 +40,6 @@ def eligible(settings: Settings, backend: str, model: str) -> bool:
         and not settings.actions_computer_tool_allowed_domains
         and not settings.actions_computer_tool_blocked_domains
         and settings.actions_computer_tool_max_turns > 0
-    )
-
-
-# A compact decision is a separate rollout from the original combined planner.
-# Only add pairs with verified, faster runs against the released default.
-_COMPACT_AUTO = {("mobile_adb", "google")}
-
-
-def compact_eligible(settings: Settings, backend: str, model: str) -> bool:
-    surface = sys.platform if backend == "desktop" else backend
-    return eligible(settings, backend, model) and (
-        settings.cu_grounded_explore == "enabled"
-        or (surface, settings.cu_provider) in _COMPACT_AUTO
     )
 
 

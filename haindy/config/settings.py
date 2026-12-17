@@ -851,7 +851,7 @@ class Settings(BaseModel):
     )
     cu_grounded_explore: Literal["auto", "enabled", "disabled"] = Field(
         default="auto",
-        description="Combine assessment and one explore input for benchmarked models and surfaces (auto), all eligible pairs (enabled), or none (disabled)",
+        description="Use measured explore behavior (auto), opt into compact decisions for all eligible pairs (enabled), or use separate planning (disabled)",
     )
     cu_local_primitives: bool = Field(
         default=False,

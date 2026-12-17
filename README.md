@@ -140,17 +140,21 @@ and [measurements](docs/research/INTERRUPTIBLE_CONTROL.md).
 
 ### Grounded exploration
 
-`explore` can select an input while assessing the screen. Automatic routing
-covers the benchmarked Google, OpenAI and Anthropic models on Android and
-the Google and Anthropic models on Linux/X11. The agent and computer-use
-roles must use the same provider and model.
+`explore` can choose an input while assessing the screen. Its compact
+mode asks for just the next decision and new facts. It shortens corrective
+scrolls and can replace quoted text in a focused single-line field, then
+checks the exact result before continuing.
+
+Google, OpenAI and Anthropic support compact exploration on Linux/X11,
+macOS, Windows, Android and iOS. Use the same provider and model for both
+roles. The default `auto` uses [measured models](docs/RUNBOOK.md#grounded-exploration)
+on Linux/X11 and Android. To opt in on another
+combination, set `HAINDY_CU_GROUNDED_EXPLORE=enabled` before starting a session.
 
 Desktop supports clicks, scrolling inside a pane, short drags and
 focus-checked navigation keys. Mobile supports taps and swipes, plus
 contextual Back on Android. HAINDY checks a fresh screenshot
-before input and inspects the result. On Android with Gemini 4 Hydrogen,
-`explore` also shortens corrective swipes and can replace a quoted plain
-text value in a focused field. It checks the visible result before moving on.
+before input and inspects the result.
 Other typing, uncertain targets and sensitive confirmations still use the
 computer-use planner.
 Set `HAINDY_CU_GROUNDED_EXPLORE=disabled` before opening a session to

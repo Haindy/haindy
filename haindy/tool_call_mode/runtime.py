@@ -25,7 +25,6 @@ from haindy.agents.computer_use.explore_decisions import (
 from haindy.agents.computer_use.grounded import (
     ExplorationProgress,
     GroundedStep,
-    compact_eligible,
     eligible,
     keyboard_focus,
 )
@@ -928,21 +927,17 @@ class ToolCallSessionRuntime:
         assert self.action_agent is not None
 
         model = getattr(self.awareness_agent, "model", "")
-        combined = eligible(self.settings, self.backend, model)
         context = self._tool_context("explore")
-        if combined:
+        decisions = None
+        if eligible(self.settings, self.backend, model):
             context["grounded_explore"] = True
             if self.settings.cu_provider == "anthropic":
                 context["grounded_coordinates"] = "image_pixels"
-
-        decisions = None
-        if compact_eligible(self.settings, self.backend, model):
-            context["compact_explore"] = True
             options = replacement_options(goal) if self._redact(goal) == goal else ()
             decisions = ExploreDecisions(self.backend, options)
 
         def bind_keyboard(target: dict[str, Any]) -> tuple[int, ...] | None:
-            if combined and self.backend == "desktop":
+            if decisions and self.backend == "desktop":
                 assert self.action_agent is not None
                 focus = keyboard_focus(self.action_agent.automation_driver)
                 target["keyboard_focus_verified"] = focus is not None
@@ -975,14 +970,11 @@ class ToolCallSessionRuntime:
             _attempt_counts[action_key] = _attempt_counts.get(action_key, 0) + 1
             consecutive_attempts = _attempt_counts[action_key]
 
-            command = assessment.next_input if combined else None
+            command = assessment.next_input if decisions else None
             reason = progress.stop_reason(command) if command else None
-            if command and not reason:
-                if decisions:
-                    reason = decisions.stop_reason(command, assessment.focused_value)
-                    command = decisions.prepare(command)
-                elif command.kind == "replace_text":
-                    reason = "This exploration does not allow direct text replacement."
+            if command and decisions and not reason:
+                reason = decisions.stop_reason(command, assessment.focused_value)
+                command = decisions.prepare(command)
             if reason:
                 state.status = ExploreTaskStatus.STUCK
                 state.current_focus = None
@@ -1041,7 +1033,7 @@ class ToolCallSessionRuntime:
                 "observation_timeout",
                 "dispatch_uncertain",
             } or (
-                combined
+                decisions
                 and not result.overall_success
                 and result.terminal_failure_code != "stale_target"
             ):
