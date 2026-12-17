@@ -174,3 +174,13 @@ async def test_mobile_driver_launch_app_and_run_commands() -> None:
         "com.example.app/.MainActivity",
     ) in stub.commands
     assert ("adb", "devices") in stub.commands
+
+
+async def test_android_select_all_is_a_chord_and_not_sequential_keyevents():
+    stub = StubADBClient()
+    driver = MobileDriver(adb_client=stub)
+    assert not await driver.supports_text_replacement()
+    await driver.press_key("ctrl+a")
+    assert stub.commands[-1] == ("shell", "input", "keycombination", "113", "29")
+    await driver.press_key("back")
+    assert stub.commands[-1] == ("shell", "input", "keyevent", "4")

@@ -238,8 +238,20 @@ neighborhood is identical and the central layout is stable. This applies
 both to the initial comparison and to optional local observation. Edge
 motion alone cannot reset the repeated-click limit or establish success.
 Other inputs and replay retain their original checks. No retry count
-authorizes a stale action. Unsupported interactions, including text entry, use the
-configured computer-use planner. Terminal answers never dispatch input.
+authorizes a stale action. Unsupported interactions use the configured computer-use planner.
+
+On eligible Android runs, keep earlier observations locally and ask for
+only the next decision and new facts. The caller still gets the accumulated
+observations and current task. Shorten vertical drags when the last gesture
+reversed direction or made no progress. Detect a return to the same viewport
+and stop oscillation without treating a horizontal row swipe as list travel.
+
+A click can focus an ordinary text field. After fresh visual confirmation
+of focus, one replacement can select all and type a quoted goal value.
+Require an unchanged field before dispatch and an exact visual readback
+before any further input or success. Partial input, missing evidence or a
+different value stops the flow. Secrets, uncertain targets and unsupported
+devices retain specialist handling. Terminal answers never dispatch input.
 Independent test assertions and literal X11 `act` routing are unchanged.
 
 Each step uses its own post-input screenshot for the next assessment. A

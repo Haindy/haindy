@@ -18,6 +18,10 @@ from haindy.agents.awareness_agent import (
     AwarenessAssessment,
     AwarenessTodoItem,
 )
+from haindy.agents.computer_use.android_explore import (
+    AndroidExploration,
+    replacement_options,
+)
 from haindy.agents.computer_use.grounded import (
     ExplorationProgress,
     GroundedStep,
@@ -930,6 +934,22 @@ class ToolCallSessionRuntime:
             if self.settings.cu_provider == "anthropic":
                 context["grounded_coordinates"] = "image_pixels"
 
+        android = None
+        if (
+            combined
+            and self.backend == "mobile_adb"
+            and self.settings.cu_provider == "google"
+            and model == "gemini-4-hydrogen"
+        ):
+            context["compact_android"] = True
+            options = replacement_options(goal) if self._redact(goal) == goal else ()
+            supports = getattr(
+                self.action_agent.automation_driver, "supports_text_replacement", None
+            )
+            android = AndroidExploration(
+                options if options and supports and await supports() else ()
+            )
+
         def bind_keyboard(target: dict[str, Any]) -> tuple[int, ...] | None:
             if combined and self.backend == "desktop":
                 assert self.action_agent is not None
@@ -965,7 +985,14 @@ class ToolCallSessionRuntime:
             consecutive_attempts = _attempt_counts[action_key]
 
             command = assessment.next_input if combined else None
-            if command and (reason := progress.stop_reason(command)):
+            reason = progress.stop_reason(command) if command else None
+            if command and not reason:
+                if android:
+                    reason = android.stop_reason(command, assessment.focused_value)
+                    command = android.prepare(command)
+                elif command.kind == "replace_text":
+                    reason = "This exploration does not allow direct text replacement."
+            if reason:
                 state.status = ExploreTaskStatus.STUCK
                 state.current_focus = None
                 state.exit_reason = ExitReason.STUCK
@@ -1001,6 +1028,18 @@ class ToolCallSessionRuntime:
             )
             if screenshot_path:
                 state.screenshot_path = screenshot_path
+            if (
+                command
+                and command.kind == "replace_text"
+                and result.terminal_failure_code == "stale_target"
+            ):
+                state.status = ExploreTaskStatus.STUCK
+                state.exit_reason = ExitReason.STUCK
+                state.current_focus = None
+                state.response = (
+                    "The field changed during planning. No replacement was sent."
+                )
+                return
             if result.terminal_failure_code in {
                 "observation_timeout",
                 "dispatch_uncertain",
@@ -1025,6 +1064,19 @@ class ToolCallSessionRuntime:
                 **context,
                 "consecutive_attempts_on_current_action": consecutive_attempts,
             }
+            if command and android:
+                android.focus_tap = None
+                if result.overall_success:
+                    android.observe(
+                        command, progress.frame, screenshot_bytes, next_action.action
+                    )
+                assess_context.update(
+                    recent_actions=android.recent,
+                    last_vertical_motion=android.previous_vertical,
+                    reversals=android.reversals,
+                    replacement_options=android.choices,
+                    verify_replacement=android.pending_text is not None,
+                )
             if command:
                 assess_context.update(
                     progress.update(command, result, screenshot_bytes)
@@ -1038,6 +1090,14 @@ class ToolCallSessionRuntime:
                 last_action_summary=last_action_summary,
                 context=assess_context,
             )
+            if android and android.pending_text is not None:
+                if assessment.focused_value != android.pending_text:
+                    state.status = ExploreTaskStatus.STUCK
+                    state.exit_reason = ExitReason.STUCK
+                    state.current_focus = None
+                    state.response = "Cannot verify the exact replacement in the focused field. Stopped before further input."
+                    return
+                android.pending_text = None
             self._apply_awareness_assessment(state, assessment)
             steps_taken += 1
             if state.status != ExploreTaskStatus.IN_PROGRESS:

@@ -288,6 +288,15 @@ class MobileDriver(AutomationDriver):
         ("alt", "arrowright"): "app_switch",
     }
 
+    async def supports_text_replacement(self) -> bool:
+        """Check the device's input command, without inspecting the app."""
+        await self._ensure_ready()
+        try:
+            result = await self.adb.run_adb("shell", "input", "help")
+        except (RuntimeError, OSError, TimeoutError):
+            return False
+        return "keycombination" in result.stdout_text
+
     async def press_key(self, key: str) -> None:
         await self._ensure_ready()
         tokens = [
@@ -305,7 +314,7 @@ class MobileDriver(AutomationDriver):
         await self.adb.run_adb(
             "shell",
             "input",
-            "keyevent",
+            "keycombination" if keycodes == [113, 29] else "keyevent",
             *[str(code) for code in keycodes],
         )
         self._capture_call("press_key", {"key": key, "keycodes": keycodes})

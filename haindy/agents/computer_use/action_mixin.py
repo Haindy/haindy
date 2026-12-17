@@ -745,6 +745,19 @@ class ComputerUseActionMixin:
                         raise ComputerUseExecutionError(
                             "Type action missing text payload."
                         )
+                    if (
+                        environment == "mobile_adb"
+                        and turn.metadata.get("route") == "grounded"
+                        and action.get("select_all")
+                    ):
+                        await self._automation_driver.press_key("ctrl+a")
+                        turn.metadata["selected_all"] = True
+                        if loop_timing.remaining(1) <= 0 or (
+                            task and task.cancelling()
+                        ):
+                            raise ComputerUseExecutionError(
+                                "Stopped before entering replacement text."
+                            )
                     await self._automation_driver.type_text(str(text_payload))
                     press_enter = bool(action.get("press_enter", False))
                     if press_enter:

@@ -947,6 +947,8 @@ Respond with JSON only:
                 )
                 if text_payload is None:
                     continue
+                if meta.get("selected_all"):
+                    recorded.append({"type": "press_key", "keys": "ctrl+a"})
                 recorded.append({"type": "type_text", "text": str(text_payload)})
             elif action_type == "type_text_at":
                 x = meta.get("x")

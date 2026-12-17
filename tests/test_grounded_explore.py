@@ -144,11 +144,9 @@ def setup(settings, monkeypatch, tmp_path, mock_browser):
     return runtime
 
 
-async def run(runtime, answers):
+async def run(runtime, answers, goal="Inspect current target"):
     runtime.awareness_agent.call_model.side_effect = answers
-    await runtime.handle_request(
-        ToolCallRequest(command="explore", instruction="Inspect current target")
-    )
+    await runtime.handle_request(ToolCallRequest(command="explore", instruction=goal))
     await runtime._background_task
     return await runtime.handle_request(ToolCallRequest(command="explore_status"))
 
@@ -381,6 +379,7 @@ async def test_forbidden_scroll_is_never_sent(setup, mock_browser, backend, kind
     setup.settings.cu_grounded_explore = "enabled"
     mock_browser.screenshot.return_value = A
     command = answer(kind)
+    command["content"]["response"] = "Do not scroll"
     command["content"]["todo"][0]["action"] = "Do not scroll"
     result = await run(setup, [command])
     assert result.explore_status == ExploreTaskStatus.ERROR
@@ -574,3 +573,134 @@ def test_anthropic_scales_both_ends_of_mobile_drag():
     assert abs(action["start_y"] - 2228) < 3
     assert abs(action["end_y"] - 1651) < 3
     assert raw["y"] == 1080
+
+
+def text_decision(value="Old", desired="Field day"):
+    step = answer("replace_text")
+    step["content"]["input"]["text"] = desired
+    step["content"]["focused_value"] = value
+    return step
+
+
+@pytest.mark.parametrize("old", ["Old", ""])
+async def test_grounded_replace_and_verify(setup, mock_browser, old):
+    mock_browser.supports_text_replacement.return_value = True
+    mock_browser.screenshot.side_effect = [A, B, B, A]
+    done = answer(terminal=True)
+    done["content"]["focused_value"] = "Field day"
+    done["content"]["observations"] = ["Saved name"]
+    result = await run(
+        setup, [answer(), text_decision(old), done], "Set the field to 'Field day'"
+    )
+    assert result.explore_status == ExploreTaskStatus.GOAL_REACHED, result.response
+    assert result.observations == ["Visible UI", "Saved name"]
+    mock_browser.press_key.assert_awaited_once_with("ctrl+a")
+    mock_browser.type_text.assert_awaited_once_with("Field day")
+    mock_browser.click.assert_awaited_once()
+    calls = setup.awareness_agent.call_model.await_args_list
+    assert len(calls) == 3
+    formats = [
+        c.kwargs["response_format"]["json_schema"]["schema"]["properties"]
+        for c in calls
+    ]
+    assert all("todo" not in f for f in formats)
+    assert [
+        "replace_text" in f["input"]["properties"]["kind"]["enum"] for f in formats
+    ] == [False, True, False]
+
+
+@pytest.mark.parametrize("reading", [None, "Field", "Field day "])
+@pytest.mark.parametrize("terminal", [True, False])
+async def test_replacement_blocks_save_and_false_pass(
+    setup, mock_browser, reading, terminal
+):
+    mock_browser.screenshot.side_effect = [A, B, B, A]
+    follow = answer(terminal=terminal)
+    follow["content"]["focused_value"] = reading
+    result = await run(
+        setup, [answer(), text_decision(), follow], "Set name to 'Field day' and save"
+    )
+    assert result.explore_status == ExploreTaskStatus.STUCK
+    assert "Cannot verify" in result.response
+    mock_browser.click.assert_awaited_once()
+    mock_browser.type_text.assert_awaited_once()
+    assert result.screenshot_path
+
+
+@pytest.mark.parametrize(
+    "goal", ["Replace 'Field day' password", "Replace 'Other'", "Set text"]
+)
+async def test_replacement_requires_literal_from_nonsecret_goal(
+    setup, mock_browser, goal
+):
+    mock_browser.screenshot.side_effect = [A, B]
+    result = await run(setup, [answer(), text_decision()], goal)
+    assert result.explore_status in {ExploreTaskStatus.STUCK, ExploreTaskStatus.ERROR}
+    mock_browser.press_key.assert_not_awaited()
+    mock_browser.type_text.assert_not_awaited()
+
+
+async def test_reversal_cannot_turn_into_row_swipe(setup, mock_browser):
+    up = answer("drag")
+    down = answer("drag")
+    down["content"]["input"].update(end_y=850, end_x=700)
+    mock_browser.screenshot.side_effect = [A, B, B, A, A, B]
+    result = await run(setup, [up, down, up, down])
+    assert result.explore_status == ExploreTaskStatus.STUCK
+    assert "reversals" in result.response
+    assert mock_browser.drag_mouse.await_count == 3
+    for call in mock_browser.drag_mouse.await_args_list[1:]:
+        assert call.args[0] == call.args[2]
+        assert abs(call.args[3] - call.args[1]) <= 39
+
+
+@pytest.mark.parametrize("old", [None, "Field day"])
+async def test_no_rewrite_when_focus_uncertain_or_already_correct(
+    setup, mock_browser, old
+):
+    mock_browser.screenshot.side_effect = [A, B]
+    result = await run(setup, [answer(), text_decision(old)], "Set to 'Field day'")
+    assert result.explore_status == ExploreTaskStatus.STUCK
+    mock_browser.press_key.assert_not_awaited()
+    mock_browser.type_text.assert_not_awaited()
+
+
+async def test_focus_change_after_planning_prevents_text(setup, mock_browser):
+    mock_browser.screenshot.side_effect = [A, B, A]
+    result = await run(
+        setup, [answer(), text_decision(), answer(terminal=True)], "Set to 'Field day'"
+    )
+    assert result.explore_status == ExploreTaskStatus.STUCK
+    assert "field changed" in result.response
+    mock_browser.press_key.assert_not_awaited()
+    mock_browser.type_text.assert_not_awaited()
+
+
+async def test_replace_failure_never_repeats_or_saves(setup, mock_browser):
+    mock_browser.screenshot.side_effect = [A, B, B, A]
+    mock_browser.type_text.side_effect = OSError("partial input")
+    result = await run(
+        setup, [answer(), text_decision(), answer()], "Set to 'Field day', save"
+    )
+    assert result.explore_status == ExploreTaskStatus.ERROR
+    mock_browser.type_text.assert_awaited_once()
+    mock_browser.click.assert_awaited_once()
+    assert setup.awareness_agent.call_model.await_count == 2
+
+
+async def test_quoted_secret_never_offered_for_replacement(setup, mock_browser):
+    setup.variables.set("CODE", "Field day", secret=True)
+    mock_browser.screenshot.side_effect = [A, B]
+    await run(setup, [answer(), answer(terminal=True)], "Set to '{{CODE}}'")
+    mock_browser.supports_text_replacement.assert_not_awaited()
+    args = setup.awareness_agent.call_model.call_args.kwargs
+    assert "replace_text" not in str(args["response_format"])
+
+
+async def test_no_replacement_without_device_support(setup, mock_browser):
+    mock_browser.supports_text_replacement.return_value = False
+    mock_browser.screenshot.side_effect = [A, B]
+    await run(setup, [answer(), answer(terminal=True)], "Set to 'Field day'")
+    assert "replace_text" not in str(
+        setup.awareness_agent.call_model.call_args.kwargs["response_format"]
+    )
