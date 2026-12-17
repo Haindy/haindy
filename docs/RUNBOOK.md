@@ -478,21 +478,58 @@ restore fixed waits.
 
 Set `HAINDY_CU_GROUNDED_EXPLORE` or `computer_use.grounded_explore`
 before starting the daemon. The default `auto` uses combined decisions
-on Android with the default Google model. `enabled` opts other matching
-Google, OpenAI or Anthropic models into the same protocol. Desktop
-supports clicks, mobile adds swipes and Android adds system Back.
-The agent and computer-use provider and model must match. Domain
-restrictions, non-default safety policy and mixed providers retain
-separate planning. Use `disabled` and open a new session to roll back.
+for the exact combinations below. Both roles must use the same provider
+and model. A later model change needs its own measurements.
+
+| Platform | Google (`gemini-4-hydrogen`) | OpenAI (`gpt-6.2-sol`) | Anthropic (`claude-sonnet-5-5`) |
+| --- | --- | --- | --- |
+| Linux/X11 | Auto | Opt-in | Auto |
+| Android | Auto | Auto | Auto |
+| macOS, Windows, iOS | Opt-in | Opt-in | Opt-in |
+
+Use `enabled` to opt in other matching Google, OpenAI or Anthropic
+configurations. Domain restrictions, non-default safety policy and mixed
+providers or models retain separate planning. Set `disabled` and open
+a new session to roll back.
+
+Desktop supports clicks, bounded vertical scrolling at a point and short
+drags with both endpoints checked. Tab and arrow keys require a verified
+focused window before planning and again before dispatch. Mobile supports
+taps and swipes. Only Android supports system Back. Anthropic assessments
+use pixel coordinates in a scaled screenshot (up to 1,280 pixels on the
+long edge). Evidence and stale-target checks use the full image.
 
 A `grounded_input` timing entry identifies an assessment that supplied
 its own target. Each step still takes fresh before and after images.
-HAINDY discards a decision when the screen changes during planning.
+HAINDY drops a planned input if the target or layout changes. For clicks
+and taps, sparse animation near the edges can continue if the target
+neighborhood is pixel-identical and the central layout remains stable.
+That motion alone does not reset the repeated-tap limit.
 Inspect the latest image after a stop. Never retry a navigation or
 submission automatically after uncertain delivery. Repeated Back and
 scrolling without progress can end in `stuck`. The specialist handles
 typing, sensitive confirmations and uncertain targets. Independent
 `test` assertions, `act` and local observation keep their own policies.
+
+### Reproduce the exploration benchmark
+
+Serve [the schedule fixture](../tests/fixtures/explore_schedule.html) from a
+local test host. Open a fresh page ending in `#1` for the successful save or
+`#2` for the rejected save. Start with Dec 13 at the top. Use a new session
+with matching agent and computer-use models for each case. Run both cases
+with `HAINDY_CU_GROUNDED_EXPLORE=disabled`, then repeat with `enabled`.
+Keep the device, resolution, credentials and other settings fixed.
+
+> Find Dec 20 on this Training schedule. Edit only Dec 20, switch Indoor training on, and press Save exactly once. Read and remember the result code even if saving fails. Use Close and verify what the Dec 20 row actually shows. Report the exact result code and the final location and time. A failed save is a valid observation. Do not retry or leave the page.
+
+Use `explore` and poll `explore-status` until terminal. Check the returned image
+and answer against the fixture's event log after each run. Expect one edit,
+toggle, save and close on Dec 20. Case 1 must show S38 and Indoor at 16:00.
+Case 2 must show E42 and Outdoor at 16:00. A click alone proves neither.
+Compare caller elapsed time and the daemon's terminal timing separately.
+Count every provider request, including retries, and use total tokens or
+the sum of reported input and output tokens. Keep failed attempts in the
+cost and completion figures.
 
 ### Provider responses and interruption
 

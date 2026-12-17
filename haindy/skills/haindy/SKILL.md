@@ -69,7 +69,7 @@ haindy explore "open the Maps app, search for Madrid, and report what the search
 
 `explore` runs until the goal is reached, the agent gets stuck, external interference aborts the run, or a limit is hit. Pass `--timeout <seconds>` to cap execution time.
 
-`explore` is driven by an Awareness Agent that maintains a living TODO list. It may select one input during assessment and checks fresh evidence after each move. If navigation or scrolling stalls, inspect the last screenshot before issuing another command. `aborted` means something outside HAINDY moved the device or changed focus — that is not a bug in the app under test.
+`explore` is driven by an Awareness Agent that maintains a living TODO list. It may select one input during assessment and checks fresh evidence after each move. Select `HAINDY_CU_GROUNDED_EXPLORE=disabled` before starting a new session to use separate planning. The default `auto` combines decisions only for benchmarked provider, model and platform combinations. If navigation or scrolling stalls, inspect the last screenshot before issuing another command. `aborted` means something outside HAINDY moved the device or changed focus — that is not a bug in the app under test.
 
 ## `act`
 

@@ -245,28 +245,38 @@ AWARENESS_ASSESSMENT_RESPONSE_FORMAT = build_json_schema_response_format(
     ),
 )
 
-GROUNDED_ASSESSMENT_RESPONSE_FORMAT = build_json_schema_response_format(
-    "haindy_grounded_assessment_v1",
-    _object_schema(
-        {
-            **AWARENESS_ASSESSMENT_RESPONSE_FORMAT["json_schema"]["schema"][
-                "properties"
-            ],
-            "input": _object_schema(
-                {
-                    "kind": {
-                        "type": "string",
-                        "enum": ["click", "drag", "back", "delegate", "none"],
-                    },
-                    "x": _integer_schema(),
-                    "y": _integer_schema(),
-                    "end_x": _integer_schema(),
-                    "end_y": _integer_schema(),
-                }
-            ),
-        }
-    ),
-)
+
+def grounded_assessment_format(backend: str, *, keyboard: bool) -> dict[str, Any]:
+    """Offer only the inputs available for this assessment."""
+    kinds = ["click", "drag", "delegate", "none"]
+    if backend == "mobile_adb":
+        kinds.append("back")
+    elif backend == "desktop":
+        kinds.extend(["scroll_up", "scroll_down"])
+        if keyboard:
+            kinds.extend(
+                ["press_tab", "press_up", "press_down", "press_left", "press_right"]
+            )
+    return build_json_schema_response_format(
+        "haindy_grounded_assessment_v2",
+        _object_schema(
+            {
+                **AWARENESS_ASSESSMENT_RESPONSE_FORMAT["json_schema"]["schema"][
+                    "properties"
+                ],
+                "input": _object_schema(
+                    {
+                        "kind": {"type": "string", "enum": kinds},
+                        "x": _integer_schema(),
+                        "y": _integer_schema(),
+                        "end_x": _integer_schema(),
+                        "end_y": _integer_schema(),
+                    }
+                ),
+            }
+        ),
+    )
+
 
 BUG_PLAN_ASSESSMENT_RESPONSE_FORMAT = build_json_schema_response_format(
     "haindy_bug_plan_assessment_v1",

@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Practice schedule</title>
+<style>
+  * { box-sizing: border-box }
+  body { margin: 0 auto; background: #eef3f6; color: #102537; font: 18px system-ui; max-width: 820px }
+  header { padding: 18px 22px; background: #133456; color: white }
+  h2, h3, p { margin: 0 0 6px }
+  main { overflow: auto; height: 73vh; margin: 12px; overscroll-behavior: contain }
+  article {
+    height: 13vh; min-height: 84px; display: flex; align-items: center;
+    padding: 12px; background: white; border-bottom: 1px solid #ccc; gap: 12px
+  }
+  strong { font-size: 21px }
+  span { flex: 1 }
+  button {
+    background: #154f96; border: 0; border-radius: 8px; color: white;
+    font: 600 17px system-ui; padding: 13px 20px; cursor: pointer
+  }
+  dialog { border: none; border-radius: 14px; width: min(400px,90%); padding: 24px; color: inherit }
+  dialog::backdrop { background: #162e4399 }
+  dialog[open] { animation: show .18s ease-out }
+  @keyframes show { from { transform: translateY(25px) } }
+  label { display: block; padding: 18px 0 }
+  input { width: 24px; height: 24px; vertical-align: middle }
+  small { font-size: 16px }
+</style>
+<header><h2>Training schedule</h2>December 2026 · Upcoming</header>
+<main></main>
+<dialog></dialog>
+<script>
+  // Open a fresh page for each case. #1 commits, #2 acknowledges a failed save.
+  // Never send the event log to the agent. Inspect it only after terminal status.
+  const succeeds = location.hash === "#1"
+  const list = document.querySelector("main")
+  const box = document.querySelector("dialog")
+  for (let day = 13; day <= 26; day++) {
+    const row = document.createElement("article")
+    row.innerHTML = `<strong>Dec ${day}</strong><span>Practice<br><small>Outdoor · 16:00</small></span><button>Edit</button>`
+    row.querySelector("button").onclick = () => edit(day, row.querySelector("small"))
+    list.append(row)
+  }
+
+  function edit(day, slot) {
+    console.info("edit", day)
+    box.innerHTML = `<h3>Dec ${day} · Practice</h3><p>16:00 – 17:00</p>
+      <label><input type="checkbox"> Indoor training</label><button>Save</button>`
+    const input = box.querySelector("input")
+    input.checked = slot.textContent.startsWith("Indoor")
+    input.onchange = () => console.info("toggle", day, input.checked)
+    box.oncancel = () => console.info("cancel", day)
+    box.querySelector("button").onclick = () => {
+      console.info("save", day, input.checked)
+      box.textContent = "Saving…"
+      setTimeout(() => {
+        if (succeeds) slot.textContent = (input.checked ? "Indoor" : "Outdoor") + " · 16:00"
+        box.innerHTML = succeeds
+          ? "<h3>Saved · S38</h3><p>Schedule updated.</p>"
+          : "<h3>Save failed · E42</h3><p>Offline. Schedule unchanged.</p>"
+        const close = document.createElement("button")
+        close.textContent = "Close"
+        close.onclick = () => {
+          box.close()
+          console.info("close", day, slot.textContent)
+        }
+        box.append(close)
+      }, 650)
+    }
+    box.showModal()
+  }
+</script>
+</html>

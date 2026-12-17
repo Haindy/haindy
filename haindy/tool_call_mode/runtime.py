@@ -22,6 +22,7 @@ from haindy.agents.computer_use.grounded import (
     ExplorationProgress,
     GroundedStep,
     eligible,
+    keyboard_focus,
 )
 from haindy.agents.test_planner import TestPlannerAgent
 from haindy.agents.test_runner import TestRunner
@@ -926,6 +927,18 @@ class ToolCallSessionRuntime:
         context = self._tool_context("explore")
         if combined:
             context["grounded_explore"] = True
+            if self.settings.cu_provider == "anthropic":
+                context["grounded_coordinates"] = "image_pixels"
+
+        def bind_keyboard(target: dict[str, Any]) -> tuple[int, ...] | None:
+            if combined and self.backend == "desktop":
+                assert self.action_agent is not None
+                focus = keyboard_focus(self.action_agent.automation_driver)
+                target["keyboard_focus_verified"] = focus is not None
+                return focus
+            return None
+
+        focus = bind_keyboard(context)
         progress = ExplorationProgress(initial_screenshot)
         assessment = await self.awareness_agent.bootstrap(
             goal=goal,
@@ -964,7 +977,9 @@ class ToolCallSessionRuntime:
                 result = await self.action_agent.execute_tool_instruction(
                     next_action.action,
                     test_context=context,
-                    grounded=GroundedStep(command, progress.frame, self.backend, model),
+                    grounded=GroundedStep(
+                        command, progress.frame, self.backend, model, focus
+                    ),
                 )
             else:
                 result = await self.action_agent.execute_tool_instruction(
@@ -1014,6 +1029,7 @@ class ToolCallSessionRuntime:
                 assess_context.update(
                     progress.update(command, result, screenshot_bytes)
                 )
+            focus = bind_keyboard(assess_context)
             assessment = await self.awareness_agent.assess(
                 goal=goal,
                 screenshot=screenshot_bytes,

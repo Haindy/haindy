@@ -232,8 +232,13 @@ Exit codes mirror status: 0 for `success`, 1 for `failure` or `error`.
 On eligible runs, Awareness can bind one visible input to the current
 in-progress item in its structured response. The action agent still owns
 execution. It compares a fresh full screenshot against the planning frame
-inside the device lock and drops stale decisions. No queued sequence survives
-a screen change. Unsupported interactions, including text entry, use the
+inside the device lock and drops stale decisions. A click can survive
+sparse, thin differences at the frame edges only if its native target
+neighborhood is identical and the central layout is stable. This applies
+both to the initial comparison and to optional local observation. Edge
+motion alone cannot reset the repeated-click limit or establish success.
+Other inputs and replay retain their original checks. No retry count
+authorizes a stale action. Unsupported interactions, including text entry, use the
 configured computer-use planner. Terminal answers never dispatch input.
 Independent test assertions and literal X11 `act` routing are unchanged.
 
@@ -243,3 +248,22 @@ decision, a visible dismissal or navigation context and a different intervening
 action before another Back. Bounded vertical swipes leave overlap between
 screens. The model checks the requested text and surrounding context after
 each move and reports uncertainty when progress stops.
+
+Desktop decisions can point at a scroll region, drag between nearby visible
+targets, or move focus with a single Tab or arrow key. The executor verifies
+both ends of a drag and binds navigation keys to the same focused window
+across planning and dispatch. If the driver cannot establish focus, the
+assessment must delegate keyboard work. Arbitrary shortcuts and text stay
+with the computer-use planner. A series of unchanged frames stops navigation.
+
+Automatic routing depends on the measured platform, provider and exact model.
+Each pair must show repeatable time savings without a new incorrect input,
+missed failure or higher model usage per success. An explicit opt-in permits
+other matching models on supported surfaces. Both modes keep the same access
+policy checks and separate planning remains available for rollback.
+
+Google and OpenAI supply coordinates in thousandths of the frame. Anthropic
+uses integer pixels of the same capped image as its computer-use planner.
+Both endpoints must be in bounds before conversion. The transform belongs
+to that assessment alone. The driver and the caller retain the original
+full-resolution evidence, including for the stale-target check.
