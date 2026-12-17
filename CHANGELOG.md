@@ -5,6 +5,21 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.0] - 2026-12-17
+
+### Added
+
+- Desktop `explore` can now scroll within a pane, perform short drags and use Tab or the arrow keys while assessing the screen. HAINDY verifies both drag endpoints and checks keyboard focus before sending a key.
+
+### Changed
+
+- `explore` now combines screen assessment and input selection by default for matching Google, OpenAI and Anthropic models on Android and matching Google and Anthropic models on Linux/X11. See the [model and platform table](docs/RUNBOOK.md#grounded-exploration) for eligibility and opt-in settings.
+- Anthropic uses pixel coordinates from the image it receives. HAINDY converts them to device coordinates and checks the full screenshot before dispatch.
+
+### Fixed
+
+- A thin animated border could cause `explore` to cancel every tap on a stationary button and report `stuck`. Clicks can now proceed through sparse edge animation when the target pixels and central layout remain stable. Border motion alone does not count as progress.
+
 ## [0.10.1] - 2026-12-16
 
 ### Changed

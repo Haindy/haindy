@@ -501,7 +501,10 @@ long edge). Evidence and stale-target checks use the full image.
 
 A `grounded_input` timing entry identifies an assessment that supplied
 its own target. Each step still takes fresh before and after images.
-HAINDY discards a decision when the screen changes during planning.
+HAINDY drops a planned input if the target or layout changes. For clicks
+and taps, sparse animation near the edges can continue if the target
+neighborhood is pixel-identical and the central layout remains stable.
+That motion alone does not reset the repeated-tap limit.
 Inspect the latest image after a stop. Never retry a navigation or
 submission automatically after uncertain delivery. Repeated Back and
 scrolling without progress can end in `stuck`. The specialist handles
