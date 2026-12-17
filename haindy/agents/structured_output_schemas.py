@@ -276,14 +276,14 @@ def grounded_assessment_format(
     }
     if compact:
         del properties["todo"], properties["current_focus"]
-        if choices:
+        if choices and (backend != "desktop" or keyboard):
             kinds.append("replace_text")
             inputs["text"] = {"type": "string", "enum": ["", *choices]}
         if choices or readback:
             properties["focused_value"] = {"type": ["string", "null"]}
     properties["input"] = _object_schema(inputs)
     return build_json_schema_response_format(
-        "haindy_android_decision" if compact else "haindy_grounded_assessment_v2",
+        "haindy_compact_decision" if compact else "haindy_grounded_assessment_v2",
         _object_schema(properties),
     )
 

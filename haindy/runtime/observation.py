@@ -20,6 +20,8 @@ Point = tuple[int, int] | None
 Outcome = Literal["stable", "unchanged", "timeout", "fresh"]
 MAX_PIXELS = 16_777_216
 MIN_CHANNEL_DELTA = 12
+# Fast desktop captures can all land within the same half-second caret phase.
+DESKTOP_CARET_INTERVAL = 0.25
 
 
 @dataclass(frozen=True)
@@ -246,6 +248,8 @@ class Observation:
             for _ in range(2):
                 if not possible_caret(planned, current.png, target):
                     break
+                if not self.mobile:
+                    await self.sleep(DESKTOP_CARET_INTERVAL)
                 current = await self.sample()
         with loop_timing.Phase("revalidate") as event:
             stale = planned is None or changed(

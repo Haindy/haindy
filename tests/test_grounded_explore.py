@@ -823,3 +823,286 @@ async def test_lost_provider_after_replace_never_retypes_or_saves(setup, mock_br
     assert result.explore_status == ExploreTaskStatus.ERROR
     mock_browser.type_text.assert_awaited_once_with("Field day")
     mock_browser.click.assert_awaited_once()
+
+
+@pytest.mark.parametrize("provider", ["google", "openai", "anthropic"])
+@pytest.mark.parametrize(
+    "platform,backend",
+    [
+        ("linux", "desktop"),
+        ("darwin", "desktop"),
+        ("win32", "desktop"),
+        ("linux", "mobile_adb"),
+        ("darwin", "mobile_ios"),
+    ],
+)
+async def test_compact_replacement_across_surfaces(
+    setup, mock_browser, monkeypatch, platform, backend, provider
+):
+    """Use the provider's coordinate convention, then assert real driver calls."""
+    monkeypatch.setattr("sys.platform", platform)
+    setup.backend = backend
+    setup.settings.cu_grounded_explore = "enabled"
+    setup.settings.agent_provider = setup.settings.cu_provider = provider
+    setup.awareness_agent.model = setup.settings.get_provider_model(provider)
+    mock_browser.input_focus.return_value = (42,)
+    mock_browser.screenshot.side_effect = [A, B, B, A]
+    tap = answer()
+    replace = text_decision("Old name")
+    done = answer("none", terminal=True)
+    done["content"]["focused_value"] = "Field day"
+    steps = [tap, replace, done]
+    for step in steps:
+        content = step["content"]
+        del content["todo"], content["current_focus"]
+        if provider == "anthropic":
+            content["input"].update(x=320, y=240, end_x=0, end_y=0)
+    result = await run(setup, steps, "Set name to 'Field day'")
+    assert result.explore_status == ExploreTaskStatus.GOAL_REACHED, result.response
+    mock_browser.type_text.assert_awaited_once_with("Field day")
+    if backend == "desktop":
+        mock_browser.press_key.assert_awaited_once_with(
+            "cmd+a" if platform == "darwin" else "ctrl+a"
+        )
+    elif backend == "mobile_ios":
+        mock_browser.press_key.assert_not_awaited()
+        assert mock_browser.click.await_count == 2
+        mock_browser.click.assert_awaited_with(320, 240, button="left", click_count=3)
+    else:
+        mock_browser.press_key.assert_awaited_once_with("end" + "+backspace" * 8)
+    calls = setup.awareness_agent.call_model.await_args_list
+    assert len(calls) == 3
+    prompt = calls[1].kwargs["messages"][0]["content"][0]["text"]
+    assert ("640 by 480" in prompt) == (provider == "anthropic")
+    assert ("visible keyboard" in prompt) == (backend != "desktop")
+    assert ("Use back only" in prompt) == (backend == "mobile_adb")
+    assert ("scroll_down" in prompt) == (backend == "desktop")
+    schemas = [
+        c.kwargs["response_format"]["json_schema"]["schema"]["properties"]
+        for c in calls
+    ]
+    assert all("todo" not in p for p in schemas)
+    assert [
+        "replace_text" in p["input"]["properties"]["kind"]["enum"] for p in schemas
+    ] == [False, True, False]
+    assert "focused_value" in schemas[-1]
+
+
+@pytest.mark.parametrize(
+    "focus,selected,typed",
+    [
+        ([None, None], False, False),
+        ([(1,), (1,), (2,)], False, False),
+        ([(1,), (1,), (1,), (2,)], True, False),
+        ([(1,), (1,), (1,), (1,), (2,)], True, True),
+    ],
+)
+async def test_desktop_replacement_requires_continuous_focus(
+    desktop, mock_browser, focus, selected, typed
+):
+    mock_browser.input_focus.side_effect = focus
+    mock_browser.screenshot.side_effect = [A, B, B, A]
+    follow = answer()
+    follow["content"]["focused_value"] = "Field day"
+    result = await run(
+        desktop, [answer(), text_decision(), follow], "Set to 'Field day' and save"
+    )
+    assert result.explore_status in {ExploreTaskStatus.STUCK, ExploreTaskStatus.ERROR}
+    assert mock_browser.press_key.await_count == int(selected)
+    assert mock_browser.type_text.await_count == int(typed)
+    mock_browser.click.assert_awaited_once()
+    if not focus[1]:
+        assert "replace_text" not in str(
+            desktop.awareness_agent.call_model.await_args_list[1].kwargs[
+                "response_format"
+            ]
+        )
+
+
+async def test_wheel_correction_stops_oscillation(desktop, mock_browser):
+    mock_browser.screenshot.side_effect = [A, B, B, A, A, B]
+    commands = [answer(name) for name in ("scroll_down", "scroll_up") * 2]
+    result = await run(desktop, commands)
+    assert result.explore_status == ExploreTaskStatus.STUCK
+    assert "reversals" in result.response
+    assert [c.args for c in mock_browser.scroll.await_args_list] == [
+        ("down", 240),
+        ("up", 120),
+        ("down", 120),
+    ]
+
+
+async def test_desktop_drags_are_not_swipe_corrections(desktop, mock_browser):
+    mock_browser.screenshot.side_effect = [A, B, B, A]
+    reverse = answer("drag")
+    reverse["content"]["input"].update(end_y=900, end_x=700)
+    result = await run(
+        desktop, [answer("drag"), reverse, answer("none", terminal=True)]
+    )
+    assert result.explore_status == ExploreTaskStatus.GOAL_REACHED
+    assert mock_browser.drag_mouse.call_args.args == (320, 240, 447, 431)
+
+
+def test_windows_focus_requires_unmodified_foreground_window(monkeypatch):
+    import ctypes
+
+    from haindy.windows.driver import WindowsDriver
+
+    user = Mock()
+    monkeypatch.setattr(ctypes, "WinDLL", Mock(return_value=user), raising=False)
+    monkeypatch.setattr("sys.platform", "win32")
+    user.GetAsyncKeyState.return_value = 0
+    user.GetForegroundWindow.return_value = 0x123456789
+    driver = WindowsDriver.__new__(WindowsDriver)
+    assert driver.input_focus(False) == (0x123456789,)
+    assert driver.input_focus(True) is None
+    user.GetAsyncKeyState.side_effect = lambda key: 0x8000 if key == 17 else 0
+    assert driver.input_focus(False) is None
+    user.GetAsyncKeyState.side_effect = None
+    user.GetForegroundWindow.return_value = 0
+    assert driver.input_focus(False) is None
+
+
+def test_mac_focus_matches_frontmost_app_and_window(monkeypatch):
+    import sys
+
+    from haindy.macos.driver import MacOSDriver
+
+    appkit = Mock()
+    appkit.NSWorkspace.sharedWorkspace.return_value.frontmostApplication.return_value.processIdentifier.return_value = 73
+    quartz = Mock(
+        kCGWindowLayer="layer",
+        kCGWindowOwnerPID="pid",
+        kCGWindowNumber="window",
+        kCGEventFlagMaskShift=1,
+        kCGEventFlagMaskControl=2,
+        kCGEventFlagMaskAlternate=4,
+        kCGEventFlagMaskCommand=8,
+        kCGWindowListOptionOnScreenOnly=1,
+        kCGWindowListExcludeDesktopElements=2,
+    )
+    quartz.CGEventSourceFlagsState.return_value = 0
+    quartz.CGEventSourceButtonState.return_value = False
+    quartz.CGWindowListCopyWindowInfo.return_value = [
+        {"layer": 1},
+        {"layer": 0, "pid": 73, "window": 120},
+    ]
+    monkeypatch.setitem(sys.modules, "AppKit", appkit)
+    monkeypatch.setitem(sys.modules, "Quartz", quartz)
+    driver = MacOSDriver.__new__(MacOSDriver)
+    assert driver.input_focus(False) == (73, 120)
+    assert driver.input_focus(True) is None
+    quartz.CGEventSourceFlagsState.return_value = 8
+    assert driver.input_focus(False) is None
+    quartz.CGEventSourceFlagsState.return_value = 0
+    quartz.CGWindowListCopyWindowInfo.return_value = [
+        {"layer": 0, "pid": 11, "window": 120}
+    ]
+    assert driver.input_focus(False) is None
+
+
+@pytest.mark.parametrize("platform", ["macos", "windows"])
+async def test_interrupting_select_all_releases_chord(platform, monkeypatch):
+    from haindy.macos.input_handler import MacOSInputHandler
+    from haindy.windows.input_handler import WindowsInputHandler
+
+    handler_type, part = (
+        (MacOSInputHandler, "cmd")
+        if platform == "macos"
+        else (WindowsInputHandler, "ctrl")
+    )
+    handler = handler_type.__new__(handler_type)
+    handler.key_delay_ms = 5
+    handler._keyboard = Mock()
+    handler._resolve_key = lambda k: k
+    monkeypatch.setattr(
+        asyncio, "sleep", AsyncMock(side_effect=[None, asyncio.CancelledError])
+    )
+    with pytest.raises(asyncio.CancelledError):
+        await handler.press_key(part + "+a")
+    assert [c.args for c in handler._keyboard.release.call_args_list] == [
+        ("a",),
+        (part,),
+    ]
+
+
+async def test_ios_replay_selects_the_same_line_before_typing(setup, mock_browser):
+    from haindy.core.driver_actions import replay_driver_actions
+
+    setup.backend = "mobile_ios"
+    setup.settings.cu_grounded_explore = "enabled"
+    command = GroundedInput.model_validate(text_decision()["content"]["input"])
+    mock_browser.screenshot.side_effect = [A, B]
+    result = await setup.action_agent.execute_tool_instruction(
+        "Replace with 'Field day'",
+        test_context=setup._tool_context("explore"),
+        grounded=GroundedStep(
+            command, A, setup.backend, DEFAULT_GOOGLE_MODEL, focused_value="Old"
+        ),
+    )
+    assert result.overall_success
+    assert result.driver_actions == [
+        {"type": "click", "x": 320, "y": 240, "button": "left", "click_count": 3},
+        {"type": "wait", "duration_ms": 300},
+        {"type": "type_text", "text": "Field day"},
+    ]
+    await replay_driver_actions(
+        mock_browser, result.driver_actions, stabilization_wait_ms=0
+    )
+    assert mock_browser.click.await_count == 2
+    assert mock_browser.type_text.await_count == 2
+    mock_browser.press_key.assert_not_awaited()
+
+
+async def test_ios_selection_failure_prevents_typing(setup, mock_browser):
+    setup.backend = "mobile_ios"
+    setup.settings.cu_grounded_explore = "enabled"
+    mock_browser.screenshot.side_effect = [A, B, B, A]
+    mock_browser.click.side_effect = [None, OSError("tap interrupted")]
+    result = await run(
+        setup, [answer(), text_decision(), answer()], "Set to 'Field day' then save"
+    )
+    assert result.explore_status == ExploreTaskStatus.ERROR
+    mock_browser.type_text.assert_not_awaited()
+    assert mock_browser.click.await_count == 2
+
+
+@pytest.mark.parametrize("backend", ["desktop", "mobile_ios"])
+async def test_compact_replacement_stops_on_partial_readback(
+    setup, mock_browser, backend
+):
+    setup.backend = backend
+    setup.settings.cu_grounded_explore = "enabled"
+    mock_browser.input_focus.return_value = (1,)
+    mock_browser.screenshot.side_effect = [A, B, B, A]
+    save = answer()
+    save["content"]["focused_value"] = "Old Field day"
+    result = await run(
+        setup, [answer(), text_decision(), save], "Set to 'Field day' then save"
+    )
+    assert result.explore_status == ExploreTaskStatus.STUCK
+    assert "Cannot verify" in result.response
+    mock_browser.type_text.assert_awaited_once_with("Field day")
+    assert mock_browser.click.await_count == (1 if backend == "desktop" else 2)
+
+
+@pytest.mark.parametrize("provider", ["google", "openai", "anthropic"])
+def test_compact_opt_in_never_weakens_policy_or_mixed_roles(settings, provider):
+    from haindy.agents.computer_use.grounded import compact_eligible
+
+    settings.agent_provider = settings.cu_provider = provider
+    settings.cu_grounded_explore = "enabled"
+    model = settings.get_provider_model(provider)
+    assert compact_eligible(settings, "mobile_ios", model)
+    for update in (
+        {"cu_grounded_explore": "disabled"},
+        {"agent_provider": "openai-codex"},
+        {"cu_safety_policy": "error"},
+        {"actions_computer_tool_allowed_domains": ["local"]},
+        {"actions_computer_tool_blocked_domains": ["local"]},
+        {"actions_computer_tool_max_turns": 0},
+    ):
+        assert not compact_eligible(
+            settings.model_copy(update=update), "mobile_ios", model
+        )
+    assert not compact_eligible(settings, "desktop", "another-model")

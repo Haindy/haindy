@@ -556,3 +556,13 @@ async def test_caret_observation_rechecks_only_before_edit(returns):
         assert stale
         _, stale = await owner.preflight(A, POINT, recheck_caret=True)
         assert stale is not returns
+
+
+async def test_desktop_caret_samples_span_a_blink_cycle():
+    clock = Clock()
+    blink = png(rect=(319, 219, 320, 244))
+    owner = clock.owner(lambda ms: blink if ms < 500 else A)
+    async with owner:
+        _, stale = await owner.preflight(A, POINT, recheck_caret=True)
+        assert not stale
+        assert clock.ms == 500

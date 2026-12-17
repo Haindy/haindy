@@ -41,7 +41,7 @@ from .common import (
     normalize_response,
 )
 from .google_mixin import GoogleComputerUseMixin, genai
-from .grounded import GroundedStep, eligible
+from .grounded import GroundedStep, compact_eligible, eligible
 from .openai_mixin import OpenAIComputerUseMixin
 from .primitives import Primitive, parse_primitive
 from .support_mixin import ComputerUseSupportMixin
@@ -526,7 +526,13 @@ class ComputerUseSession(
                     "Step context prohibits scrolling or dragging."
                 )
             size = self._current_keyframe.screen_size
-            if step.command.is_key and step.focus is None:
+            if step.command.kind == "replace_text" and not compact_eligible(
+                self._settings, step.backend, step.model
+            ):
+                raise ComputerUseExecutionError(
+                    "Direct text replacement is not authorized."
+                )
+            if step.needs_focus and step.focus is None:
                 raise ComputerUseExecutionError("Cannot verify desktop keyboard focus.")
             action = step.current_action(screenshot, size)
             if (
@@ -554,7 +560,7 @@ class ComputerUseSession(
                     turn_index=1,
                     environment=step.backend,
                     use_cache=False,
-                    key_focus=step.focus if step.command.is_key else None,
+                    key_focus=step.focus if step.needs_focus else None,
                 )
             if self._record_action_result(result, turn):
                 if turn.status != "executed":

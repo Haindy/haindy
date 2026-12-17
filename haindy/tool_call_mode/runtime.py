@@ -18,13 +18,14 @@ from haindy.agents.awareness_agent import (
     AwarenessAssessment,
     AwarenessTodoItem,
 )
-from haindy.agents.computer_use.android_explore import (
-    AndroidExploration,
+from haindy.agents.computer_use.explore_decisions import (
+    ExploreDecisions,
     replacement_options,
 )
 from haindy.agents.computer_use.grounded import (
     ExplorationProgress,
     GroundedStep,
+    compact_eligible,
     eligible,
     keyboard_focus,
 )
@@ -934,16 +935,11 @@ class ToolCallSessionRuntime:
             if self.settings.cu_provider == "anthropic":
                 context["grounded_coordinates"] = "image_pixels"
 
-        android = None
-        if (
-            combined
-            and self.backend == "mobile_adb"
-            and self.settings.cu_provider == "google"
-            and model == "gemini-4-hydrogen"
-        ):
-            context["compact_android"] = True
+        decisions = None
+        if compact_eligible(self.settings, self.backend, model):
+            context["compact_explore"] = True
             options = replacement_options(goal) if self._redact(goal) == goal else ()
-            android = AndroidExploration(options)
+            decisions = ExploreDecisions(self.backend, options)
 
         def bind_keyboard(target: dict[str, Any]) -> tuple[int, ...] | None:
             if combined and self.backend == "desktop":
@@ -982,9 +978,9 @@ class ToolCallSessionRuntime:
             command = assessment.next_input if combined else None
             reason = progress.stop_reason(command) if command else None
             if command and not reason:
-                if android:
-                    reason = android.stop_reason(command, assessment.focused_value)
-                    command = android.prepare(command)
+                if decisions:
+                    reason = decisions.stop_reason(command, assessment.focused_value)
+                    command = decisions.prepare(command)
                 elif command.kind == "replace_text":
                     reason = "This exploration does not allow direct text replacement."
             if reason:
@@ -1006,6 +1002,7 @@ class ToolCallSessionRuntime:
                         model,
                         focus,
                         assessment.focused_value,
+                        fine_scroll=bool(decisions and decisions.reversing(command)),
                     ),
                 )
             else:
@@ -1064,24 +1061,27 @@ class ToolCallSessionRuntime:
                 **context,
                 "consecutive_attempts_on_current_action": consecutive_attempts,
             }
-            if command and android:
-                android.focus_tap = None
+            planned_focus = focus
+            focus = bind_keyboard(assess_context)
+            if command and decisions:
+                decisions.focus_tap = None
                 if result.overall_success:
-                    android.observe(
+                    decisions.observe(
                         command, progress.frame, screenshot_bytes, next_action.action
                     )
                 assess_context.update(
-                    recent_actions=android.recent,
-                    last_vertical_motion=android.previous_vertical,
-                    reversals=android.reversals,
-                    replacement_options=android.choices,
-                    verify_replacement=android.pending_text is not None,
+                    recent_actions=decisions.recent,
+                    last_vertical_motion=decisions.previous_vertical,
+                    reversals=decisions.reversals,
+                    replacement_options=decisions.choices
+                    if self.backend != "desktop" or focus
+                    else (),
+                    verify_replacement=decisions.pending_text is not None,
                 )
             if command:
                 assess_context.update(
                     progress.update(command, result, screenshot_bytes)
                 )
-            focus = bind_keyboard(assess_context)
             assessment = await self.awareness_agent.assess(
                 goal=goal,
                 screenshot=screenshot_bytes,
@@ -1090,14 +1090,16 @@ class ToolCallSessionRuntime:
                 last_action_summary=last_action_summary,
                 context=assess_context,
             )
-            if android and android.pending_text is not None:
-                if assessment.focused_value != android.pending_text:
+            if decisions and decisions.pending_text is not None:
+                if assessment.focused_value != decisions.pending_text or (
+                    self.backend == "desktop" and focus != planned_focus
+                ):
                     state.status = ExploreTaskStatus.STUCK
                     state.exit_reason = ExitReason.STUCK
                     state.current_focus = None
                     state.response = "Cannot verify the exact replacement in the focused field. Stopped before further input."
                     return
-                android.pending_text = None
+                decisions.pending_text = None
             self._apply_awareness_assessment(state, assessment)
             steps_taken += 1
             if state.status != ExploreTaskStatus.IN_PROGRESS:

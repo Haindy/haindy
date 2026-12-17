@@ -42,6 +42,19 @@ def eligible(settings: Settings, backend: str, model: str) -> bool:
     )
 
 
+# A compact decision is a separate rollout from the original combined planner.
+# Only add pairs with verified, faster runs against the released default.
+_COMPACT_AUTO = {("mobile_adb", "google")}
+
+
+def compact_eligible(settings: Settings, backend: str, model: str) -> bool:
+    surface = sys.platform if backend == "desktop" else backend
+    return eligible(settings, backend, model) and (
+        settings.cu_grounded_explore == "enabled"
+        or (surface, settings.cu_provider) in _COMPACT_AUTO
+    )
+
+
 def keyboard_focus(driver: Any) -> tuple[int, ...] | None:
     """Only drivers able to verify native focus can receive a grounded key."""
     read = getattr(driver, "input_focus", None)
@@ -107,7 +120,11 @@ class GroundedInput(BaseModel):
     def action(self, backend: str, size: tuple[int, int]) -> dict[str, Any]:
         width, height = size
         x, y = round(self.x * (width - 1) / 1000), round(self.y * (height - 1) / 1000)
-        if self.kind == "replace_text" and backend == "mobile_adb" and self.text:
+        if (
+            self.kind == "replace_text"
+            and backend in {"mobile_adb", "mobile_ios", "desktop"}
+            and self.text
+        ):
             return {
                 "type": "type",
                 "x": x,
@@ -176,18 +193,35 @@ class GroundedStep:
     model: str
     focus: tuple[int, ...] | None = None
     focused_value: str | None = None
+    fine_scroll: bool = False
+
+    @property
+    def needs_focus(self) -> bool:
+        return self.command.is_key or (
+            self.backend == "desktop" and self.command.kind == "replace_text"
+        )
 
     def current_action(
         self, fresh: bytes, size: tuple[int, int]
     ) -> dict[str, Any] | None:
         action = self.command.action(self.backend, size)
+        if self.fine_scroll and action["type"] == "scroll_at":
+            action["magnitude"] = min(120, action["magnitude"])
         if self.command.kind == "replace_text":
             if self.focused_value is None or len(self.focused_value) > 80:
                 return None
-            # One Android keyevent sequence. Move to the end even if the
-            # focus tap placed the caret in the middle. Never clear blindly.
             if self.focused_value:
-                action["clear_keys"] = "end" + "+backspace" * len(self.focused_value)
+                if self.backend == "mobile_adb":
+                    # The tap may have put the caret in the middle of the value.
+                    action["clear_keys"] = "end" + "+backspace" * len(
+                        self.focused_value
+                    )
+                elif self.backend == "mobile_ios":
+                    action["select_line"] = True
+                else:
+                    action["clear_keys"] = (
+                        "cmd+a" if sys.platform == "darwin" else "ctrl+a"
+                    )
         point = None
         if self.command.kind in {"click", "replace_text", "scroll_up", "scroll_down"}:
             point = (action["x"], action["y"])

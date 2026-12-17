@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import re
 import time
-from asyncio import Lock
+from asyncio import Lock, sleep
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
@@ -41,7 +41,7 @@ from haindy.runtime.environment import (
     coordinate_cache_path_for_environment,
     resolve_runtime_environment_from_context,
 )
-from haindy.runtime.observation import possible_caret
+from haindy.runtime.observation import DESKTOP_CARET_INTERVAL, possible_caret
 
 OBSERVE_ONLY_ALLOWED_ACTIONS: frozenset[str] = frozenset(
     {"screenshot", "wait", "scroll"}
@@ -948,6 +948,17 @@ Respond with JSON only:
                 )
                 if text_payload is None:
                     continue
+                if meta.get("select_line"):
+                    recorded.append(
+                        {
+                            "type": "click",
+                            "x": meta["x"],
+                            "y": meta["y"],
+                            "button": "left",
+                            "click_count": 3,
+                        }
+                    )
+                    recorded.append({"type": "wait", "duration_ms": 300})
                 if meta.get("clear_keys"):
                     recorded.append({"type": "press_key", "keys": meta["clear_keys"]})
                 recorded.append({"type": "type_text", "text": str(text_payload)})
@@ -1123,6 +1134,8 @@ Respond with JSON only:
                 for _ in range(2):
                     if not possible_caret(grounded.frame, initial_screenshot, target):
                         break
+                    if grounded.backend == "desktop":
+                        await sleep(DESKTOP_CARET_INTERVAL)
                     initial_screenshot = await loop_timing.capture(
                         self.automation_driver
                     )

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import struct
+import sys
 from pathlib import Path
 
 from haindy.core.coordinate_cache import CoordinateCache
@@ -193,6 +194,27 @@ class WindowsDriver(AutomationDriver):
         assert handler is not None
         await handler.type_text(text)
         self._capture_call("type_text", {"length": len(text)})
+
+    def input_focus(self, pointer: bool) -> tuple[int, ...] | None:
+        """Bind keyboard input to the foreground HWND. Never inspect control text."""
+        if pointer or sys.platform != "win32":
+            return None
+        try:
+            import ctypes
+
+            user32 = ctypes.WinDLL("user32")
+            user32.GetForegroundWindow.restype = ctypes.c_void_p
+            # Mouse buttons, Shift, Ctrl, Alt, and both Windows keys.
+            if any(
+                user32.GetAsyncKeyState(key) & 0x8000
+                for key in (1, 2, 4, 5, 6, 16, 17, 18, 91, 92)
+            ):
+                return None
+            window = user32.GetForegroundWindow()
+            return (int(window),) if window else None
+        except Exception:
+            logger.debug("Windows input focus unavailable", exc_info=True)
+            return None
 
     async def press_key(self, key: str) -> None:
         await self._ensure_ready()

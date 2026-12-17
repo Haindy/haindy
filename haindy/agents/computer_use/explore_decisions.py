@@ -1,4 +1,4 @@
-"""Per-exploration state for Android decisions. Never queue a second input."""
+"""State shared by compact exploration decisions. Never queue a second input."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from haindy.agents.computer_use.grounded import GroundedInput
 from haindy.runtime.observation import changed
 
-# Only simple, explicitly quoted text supported by Android's input command.
+# Only simple, explicitly quoted text that every driver can type.
 _LITERAL = re.compile(r"""(?<!\w)(['"])([A-Za-z0-9][A-Za-z0-9 .,_-]{0,79})\1(?!\w)""")
 _SENSITIVE = re.compile(
     r"password|passcode|sign[ -]?in|log[ -]?in|secret|token|\bpin\b|\botp\b|credit card|@|credential",
@@ -23,9 +23,10 @@ def replacement_options(goal: str) -> tuple[str, ...]:
 
 
 @dataclass
-class AndroidExploration:
+class ExploreDecisions:
     """Bind corrections and text edits to the last confirmed dispatch."""
 
+    backend: str
     literals: tuple[str, ...] = ()
     focus_tap: tuple[int, int] | None = None
     pending_text: str | None = None
@@ -58,9 +59,12 @@ class AndroidExploration:
             return "The field already holds the requested value. No text was sent."
         return None
 
+    def reversing(self, command: GroundedInput) -> bool:
+        return self.vertical(command) * self.previous_vertical < 0
+
     def prepare(self, command: GroundedInput) -> GroundedInput:
-        dy = self.vertical(command)
-        if dy and dy * self.previous_vertical < 0:
+        if self.backend != "desktop" and self.reversing(command):
+            dy = self.vertical(command)
             # When the target was passed, never undo the entire previous swipe.
             limit = max(1, min(80, abs(self.previous_vertical) // 2))
             return command.model_copy(
@@ -71,8 +75,10 @@ class AndroidExploration:
             )
         return command
 
-    @staticmethod
-    def vertical(command: GroundedInput) -> int:
+    def vertical(self, command: GroundedInput) -> int:
+        # Positive is toward earlier rows. A desktop drag has a fixed drop point.
+        if self.backend == "desktop":
+            return {"scroll_up": 1, "scroll_down": -1}.get(command.kind, 0)
         dy = command.end_y - command.y
         return (
             dy

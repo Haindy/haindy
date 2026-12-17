@@ -240,15 +240,19 @@ motion alone cannot reset the repeated-click limit or establish success.
 Other inputs and replay retain their original checks. No retry count
 authorizes a stale action. Unsupported interactions use the configured computer-use planner.
 
-On Android with matching Gemini 4 Hydrogen roles, keep earlier observations
+For compact exploration on all supported surfaces, keep earlier observations
 locally and ask for only the next decision and new facts. The caller still
 gets the accumulated observations and current task. Halve the maximum
-travel on each reversal, capped at 8% of the screen. Stop further vertical
-drags after two consecutive reversals. Keep the existing stationary swipe
-limit and distinguish horizontal row swipes from list travel.
+travel of a reversed mobile swipe, capped at 8% of the screen. On desktop
+use a single wheel increment for a correction. Stop further vertical scrolling
+after two consecutive reversals. Keep the existing stationary swipe limit.
+Never shorten a desktop drag or count horizontal row swipes as list travel.
 
 A click can focus an ordinary text field. After fresh visual confirmation
-of focus, one replacement can clear the observed character count and type a quoted goal value.
+of focus, one action can replace the value with a quoted goal literal.
+Android clears the observed character count. iOS selects the single line
+with a triple tap. Desktops select all with the native shortcut and must
+retain the same foreground window through selection and entry.
 Require an unchanged field before dispatch and an exact visual readback
 before any further input or success. Partial input, missing evidence or a
 different value stops the flow. Secrets, uncertain targets and unsupported
@@ -266,7 +270,7 @@ Desktop decisions can point at a scroll region, drag between nearby visible
 targets, or move focus with a single Tab or arrow key. The executor verifies
 both ends of a drag and binds navigation keys to the same focused window
 across planning and dispatch. If the driver cannot establish focus, the
-assessment must delegate keyboard work. Arbitrary shortcuts and text stay
+assessment must delegate keyboard work. Other typing and arbitrary shortcuts stay
 with the computer-use planner. A series of unchanged frames stops navigation.
 
 Automatic routing depends on the measured platform, provider and exact model.
