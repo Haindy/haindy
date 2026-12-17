@@ -41,6 +41,7 @@ from haindy.runtime.environment import (
     coordinate_cache_path_for_environment,
     resolve_runtime_environment_from_context,
 )
+from haindy.runtime.observation import possible_caret
 
 OBSERVE_ONLY_ALLOWED_ACTIONS: frozenset[str] = frozenset(
     {"screenshot", "wait", "scroll"}
@@ -1115,6 +1116,16 @@ Respond with JSON only:
         initial_screenshot = screenshot
         if initial_screenshot is None:
             initial_screenshot = await loop_timing.capture(self.automation_driver)
+            if grounded and grounded.command.kind == "replace_text":
+                size = await self.automation_driver.get_viewport_size()
+                action = grounded.command.action(grounded.backend, size)
+                target = (action["x"], action["y"])
+                for _ in range(2):
+                    if not possible_caret(grounded.frame, initial_screenshot, target):
+                        break
+                    initial_screenshot = await loop_timing.capture(
+                        self.automation_driver
+                    )
 
         environment_state_before = await self._capture_environment_state(
             initial_screenshot,

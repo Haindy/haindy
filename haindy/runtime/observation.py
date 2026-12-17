@@ -112,6 +112,24 @@ def changed(
         return not allow_edge_motion or not _sparse_edge_motion(*channels)
 
 
+def possible_caret(before: bytes, after: bytes, target: Point) -> bool:
+    """A narrow local difference permits another sample, never an input."""
+    if target is None or before == after:
+        return False
+    x, y = target
+    region = (x - 48, y - 48, x + 49, y + 49)
+    with _open(before) as a, _open(after) as b:
+        if a.size != b.size:
+            return False
+        box = ImageChops.difference(
+            a.crop(region).convert("RGB"), b.crop(region).convert("RGB")
+        ).getbbox()
+    if not box:
+        return False
+    width, height = box[2] - box[0], box[3] - box[1]
+    return width <= 10 and height >= max(8, 4 * width) and not changed(before, after)
+
+
 class Observation:
     """No autonomous producer. Only the lock holder may request a frame."""
 
@@ -215,10 +233,20 @@ class Observation:
         return frame
 
     async def preflight(
-        self, planned: bytes | None, target: Point, *, allow_edge_motion: bool = False
+        self,
+        planned: bytes | None,
+        target: Point,
+        *,
+        allow_edge_motion: bool = False,
+        recheck_caret: bool = False,
     ) -> tuple[Frame, bool]:
         """Check the model's full planning image immediately before input."""
         current = await self.sample()
+        if recheck_caret and planned:
+            for _ in range(2):
+                if not possible_caret(planned, current.png, target):
+                    break
+                current = await self.sample()
         with loop_timing.Phase("revalidate") as event:
             stale = planned is None or changed(
                 planned, current.png, target, allow_edge_motion=allow_edge_motion

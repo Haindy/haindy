@@ -704,3 +704,86 @@ async def test_no_replacement_without_device_support(setup, mock_browser):
     assert "replace_text" not in str(
         setup.awareness_agent.call_model.call_args.kwargs["response_format"]
     )
+
+
+async def test_cancel_after_selection_never_types(setup, mock_browser):
+    mock_browser.press_key.side_effect = asyncio.CancelledError
+    mock_browser.screenshot.return_value = A
+    command = GroundedInput.model_validate(text_decision()["content"]["input"])
+    with pytest.raises(asyncio.CancelledError):
+        await setup.action_agent.execute_tool_instruction(
+            "Replace with 'Field day'",
+            test_context=setup._tool_context("explore"),
+            grounded=GroundedStep(command, A, "mobile_adb", DEFAULT_GOOGLE_MODEL),
+        )
+    mock_browser.press_key.assert_awaited_once_with("ctrl+a")
+    mock_browser.type_text.assert_not_awaited()
+
+
+async def test_replay_preserves_selection_before_typing(setup, mock_browser):
+    from haindy.core.driver_actions import replay_driver_actions
+
+    cmd = GroundedInput.model_validate(text_decision()["content"]["input"])
+    mock_browser.screenshot.side_effect = [A, B]
+    result = await setup.action_agent.execute_tool_instruction(
+        "Replace with 'Field day'",
+        test_context=setup._tool_context("explore"),
+        grounded=GroundedStep(cmd, A, "mobile_adb", DEFAULT_GOOGLE_MODEL),
+    )
+    assert result.overall_success
+    assert result.driver_actions == [
+        {"type": "press_key", "keys": "ctrl+a"},
+        {"type": "type_text", "text": "Field day"},
+    ]
+    await replay_driver_actions(
+        mock_browser, result.driver_actions, stabilization_wait_ms=0
+    )
+    assert mock_browser.press_key.await_count == 2
+    assert mock_browser.type_text.await_count == 2
+
+
+@pytest.mark.parametrize("point", [(500, 720), (80, 500)])
+async def test_replacement_does_not_follow_moved_focus(setup, mock_browser, point):
+    mock_browser.screenshot.side_effect = [A, B]
+    replace = text_decision()
+    replace["content"]["input"].update(x=point[0], y=point[1])
+    result = await run(setup, [answer(), replace], "Set to 'Field day'")
+    assert result.explore_status == ExploreTaskStatus.STUCK
+    mock_browser.press_key.assert_not_awaited()
+    mock_browser.type_text.assert_not_awaited()
+
+
+async def test_scroll_reversal_handles_small_diagonal_without_reversing_row_swipes(
+    setup, mock_browser
+):
+    forward = answer("drag")
+    reverse = answer("drag")
+    reverse["content"]["input"].update(end_y=850, end_x=700)
+    row = answer("drag")
+    row["content"]["input"].update(end_y=500, end_x=100)
+    mock_browser.screenshot.side_effect = [A, B, B, A, A, B]
+    result = await run(setup, [forward, reverse, row, answer(terminal=True)])
+    assert result.explore_status == ExploreTaskStatus.GOAL_REACHED
+    assert mock_browser.drag_mouse.call_args.args == (320, 240, 64, 240)
+    assert mock_browser.drag_mouse.call_args.kwargs["steps"] == 18
+
+
+@pytest.mark.parametrize("returns", [True, False])
+async def test_caret_requires_exact_match_before_typing(setup, mock_browser, returns):
+    blink = png(rect=(319, 219, 322, 261))
+    frames = [blink, A, B] if returns else [blink, blink, blink]
+    mock_browser.screenshot.side_effect = frames
+    cmd = GroundedInput.model_validate(text_decision()["content"]["input"])
+    result = await setup.action_agent.execute_tool_instruction(
+        "Replace with 'Field day'",
+        test_context=setup._tool_context("explore"),
+        grounded=GroundedStep(cmd, A, "mobile_adb", DEFAULT_GOOGLE_MODEL),
+    )
+    assert mock_browser.screenshot.await_count == 3
+    if returns:
+        assert result.overall_success
+        mock_browser.type_text.assert_awaited_once_with("Field day")
+    else:
+        assert result.terminal_failure_code == "stale_target"
+        mock_browser.press_key.assert_not_awaited()
+        mock_browser.type_text.assert_not_awaited()

@@ -126,7 +126,14 @@ class ComputerUseActionMixin:
                         and point is not None
                     )
                     before, stale = await observer.preflight(
-                        self._planning_png, point, allow_edge_motion=allow_edge_motion
+                        self._planning_png,
+                        point,
+                        allow_edge_motion=allow_edge_motion,
+                        recheck_caret=(
+                            turn.metadata.get("route") == "grounded"
+                            and turn.action_type == "type"
+                            and bool(turn.parameters.get("select_all"))
+                        ),
                     )
                     if self._planning_surface != (observer, before.surface):
                         raise ObsoleteFrame("The planning session or device changed")
