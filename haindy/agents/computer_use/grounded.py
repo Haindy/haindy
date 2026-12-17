@@ -19,6 +19,7 @@ _AUTO_MODELS = {
     ("mobile_adb", "openai"): "gpt-6.2-sol",
     ("mobile_adb", "anthropic"): "claude-sonnet-5-5",
     ("linux", "google"): "gemini-4-hydrogen",
+    ("linux", "openai"): "gpt-6.2-sol",
     ("linux", "anthropic"): "claude-sonnet-5-5",
 }
 
@@ -57,6 +58,7 @@ class GroundedInput(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
     kind: Literal[
         "click",
+        "replace_text",
         "drag",
         "back",
         "delegate",
@@ -73,6 +75,7 @@ class GroundedInput(BaseModel):
     y: int = Field(ge=0, le=1000)
     end_x: int = Field(ge=0, le=1000)
     end_y: int = Field(ge=0, le=1000)
+    text: str = Field(default="", max_length=80)
 
     @classmethod
     def from_assessment(
@@ -105,6 +108,18 @@ class GroundedInput(BaseModel):
     def action(self, backend: str, size: tuple[int, int]) -> dict[str, Any]:
         width, height = size
         x, y = round(self.x * (width - 1) / 1000), round(self.y * (height - 1) / 1000)
+        if (
+            self.kind == "replace_text"
+            and backend in {"mobile_adb", "mobile_ios", "desktop"}
+            and self.text
+        ):
+            return {
+                "type": "type",
+                "x": x,
+                "y": y,
+                "text": self.text,
+                "press_enter": False,
+            }
         if self.kind == "click":
             return {"type": "click", "x": x, "y": y}
         if backend == "desktop":
@@ -165,13 +180,38 @@ class GroundedStep:
     backend: str
     model: str
     focus: tuple[int, ...] | None = None
+    focused_value: str | None = None
+    fine_scroll: bool = False
+
+    @property
+    def needs_focus(self) -> bool:
+        return self.command.is_key or (
+            self.backend == "desktop" and self.command.kind == "replace_text"
+        )
 
     def current_action(
         self, fresh: bytes, size: tuple[int, int]
     ) -> dict[str, Any] | None:
         action = self.command.action(self.backend, size)
+        if self.fine_scroll and action["type"] == "scroll_at":
+            action["magnitude"] = min(120, action["magnitude"])
+        if self.command.kind == "replace_text":
+            if self.focused_value is None or len(self.focused_value) > 80:
+                return None
+            if self.focused_value:
+                if self.backend == "mobile_adb":
+                    # The tap may have put the caret in the middle of the value.
+                    action["clear_keys"] = "end" + "+backspace" * len(
+                        self.focused_value
+                    )
+                elif self.backend == "mobile_ios":
+                    action["select_line"] = True
+                else:
+                    action["clear_keys"] = (
+                        "cmd+a" if sys.platform == "darwin" else "ctrl+a"
+                    )
         point = None
-        if self.command.kind in {"click", "scroll_up", "scroll_down"}:
+        if self.command.kind in {"click", "replace_text", "scroll_up", "scroll_down"}:
             point = (action["x"], action["y"])
         elif self.command.kind == "drag":
             point = (action["start_x"], action["start_y"])

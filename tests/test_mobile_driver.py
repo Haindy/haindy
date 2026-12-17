@@ -174,3 +174,10 @@ async def test_mobile_driver_launch_app_and_run_commands() -> None:
         "com.example.app/.MainActivity",
     ) in stub.commands
     assert ("adb", "devices") in stub.commands
+
+
+async def test_clear_plain_field_in_one_keyevent_sequence():
+    stub = StubADBClient()
+    driver = MobileDriver(adb_client=stub)
+    await driver.press_key("end+backspace+backspace+backspace")
+    assert stub.commands[-1] == ("shell", "input", "keyevent", "123", "67", "67", "67")

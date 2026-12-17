@@ -246,7 +246,13 @@ AWARENESS_ASSESSMENT_RESPONSE_FORMAT = build_json_schema_response_format(
 )
 
 
-def grounded_assessment_format(backend: str, *, keyboard: bool) -> dict[str, Any]:
+def grounded_assessment_format(
+    backend: str,
+    *,
+    keyboard: bool,
+    choices: tuple[str, ...] = (),
+    readback: bool = False,
+) -> dict[str, Any]:
     """Offer only the inputs available for this assessment."""
     kinds = ["click", "drag", "delegate", "none"]
     if backend == "mobile_adb":
@@ -257,24 +263,26 @@ def grounded_assessment_format(backend: str, *, keyboard: bool) -> dict[str, Any
             kinds.extend(
                 ["press_tab", "press_up", "press_down", "press_left", "press_right"]
             )
+    properties = dict(
+        AWARENESS_ASSESSMENT_RESPONSE_FORMAT["json_schema"]["schema"]["properties"]
+    )
+    inputs = {
+        "kind": {"type": "string", "enum": kinds},
+        "x": _integer_schema(),
+        "y": _integer_schema(),
+        "end_x": _integer_schema(),
+        "end_y": _integer_schema(),
+    }
+    del properties["todo"], properties["current_focus"]
+    if choices and (backend != "desktop" or keyboard):
+        kinds.append("replace_text")
+        inputs["text"] = {"type": "string", "enum": ["", *choices]}
+    if choices or readback:
+        properties["focused_value"] = {"type": ["string", "null"]}
+    properties["input"] = _object_schema(inputs)
     return build_json_schema_response_format(
-        "haindy_grounded_assessment_v2",
-        _object_schema(
-            {
-                **AWARENESS_ASSESSMENT_RESPONSE_FORMAT["json_schema"]["schema"][
-                    "properties"
-                ],
-                "input": _object_schema(
-                    {
-                        "kind": {"type": "string", "enum": kinds},
-                        "x": _integer_schema(),
-                        "y": _integer_schema(),
-                        "end_x": _integer_schema(),
-                        "end_y": _integer_schema(),
-                    }
-                ),
-            }
-        ),
+        "haindy_compact_decision",
+        _object_schema(properties),
     )
 
 

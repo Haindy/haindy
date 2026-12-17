@@ -526,7 +526,7 @@ class ComputerUseSession(
                     "Step context prohibits scrolling or dragging."
                 )
             size = self._current_keyframe.screen_size
-            if step.command.is_key and step.focus is None:
+            if step.needs_focus and step.focus is None:
                 raise ComputerUseExecutionError("Cannot verify desktop keyboard focus.")
             action = step.current_action(screenshot, size)
             if (
@@ -554,7 +554,7 @@ class ComputerUseSession(
                     turn_index=1,
                     environment=step.backend,
                     use_cache=False,
-                    key_focus=step.focus if step.command.is_key else None,
+                    key_focus=step.focus if step.needs_focus else None,
                 )
             if self._record_action_result(result, turn):
                 if turn.status != "executed":

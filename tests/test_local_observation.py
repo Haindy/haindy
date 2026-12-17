@@ -544,3 +544,25 @@ async def test_replay_does_not_repeat_uncertain_click(
     assert request.step_result.evidence_failed
     mock_browser.click.assert_awaited_once()
     request.verify_expected_outcome.assert_not_awaited()
+
+
+@pytest.mark.parametrize("returns", [True, False])
+async def test_caret_observation_rechecks_only_before_edit(returns):
+    blink = png(rect=(319, 219, 322, 261))
+    frames = iter([blink, blink, A if returns else blink, blink])
+    owner = Clock().owner(lambda ms: next(frames))
+    async with owner:
+        _, stale = await owner.preflight(A, POINT)
+        assert stale
+        _, stale = await owner.preflight(A, POINT, recheck_caret=True)
+        assert stale is not returns
+
+
+async def test_desktop_caret_samples_span_a_blink_cycle():
+    clock = Clock()
+    blink = png(rect=(319, 219, 320, 244))
+    owner = clock.owner(lambda ms: blink if ms < 500 else A)
+    async with owner:
+        _, stale = await owner.preflight(A, POINT, recheck_caret=True)
+        assert not stale
+        assert clock.ms == 500

@@ -228,17 +228,19 @@ class WindowsInputHandler:
             else:
                 primary = part
 
-        for mod in modifiers:
-            self._keyboard.press(mod)
-            await asyncio.sleep(delay)
-
-        if primary is not None:
-            resolved_primary = self._resolve_key(primary)
-            if resolved_primary is not None:
-                self._keyboard.press(resolved_primary)
+        held: list[Any] = []
+        try:
+            for mod in modifiers:
+                self._keyboard.press(mod)
+                held.append(mod)
                 await asyncio.sleep(delay)
-                self._keyboard.release(resolved_primary)
-
-        for mod in reversed(modifiers):
-            self._keyboard.release(mod)
-            await asyncio.sleep(delay)
+            if primary is not None:
+                resolved_primary = self._resolve_key(primary)
+                if resolved_primary is not None:
+                    self._keyboard.press(resolved_primary)
+                    held.append(resolved_primary)
+                    await asyncio.sleep(delay)
+        finally:
+            # Cancellation during a chord must not leave a modifier held.
+            for key_down in reversed(held):
+                self._keyboard.release(key_down)

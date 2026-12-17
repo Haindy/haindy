@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Calendar editor</title>
+<style>
+  * { box-sizing: border-box }
+  body { margin: 0 auto; background: #edf2f5; color: #17263a; font: 18px system-ui; max-width: 780px }
+  header { padding: 18px; background: #133456; color: white }
+  h2, h3, p { margin: 0 0 6px }
+  main { overflow: auto; height: 71vh; margin: 12px; overscroll-behavior: contain }
+  article {
+    height: 15vh; min-height: 84px; display: flex; align-items: center;
+    padding: 12px; background: white; border-bottom: 1px solid #ccc; gap: 12px
+  }
+  strong { font-size: 20px }
+  span { flex: 1 }
+  button {
+    background: #154f96; border: 0; border-radius: 8px; color: white;
+    font: 600 17px system-ui; padding: 13px 20px; cursor: pointer
+  }
+  dialog {
+    border: none; border-radius: 14px; width: min(380px,92%); padding: 24px;
+    color: inherit; position: fixed; top: 8%; bottom: auto
+  }
+  dialog::backdrop { background: #162e4399 }
+  label { display: block; padding: 18px 0 }
+  input {
+    width: 100%; padding: 12px; font: 20px system-ui; border: 2px solid #677c89;
+    border-radius: 6px; margin-top: 8px
+  }
+  input:focus { border: 3px solid #0a6bea; outline: 6px solid #ceecff; background: #e8f4ff }
+  small { font-size: 17px }
+</style>
+<header><h2>Training schedule</h2>Upcoming · 2026</header>
+<main></main>
+<dialog></dialog>
+<script>
+  const list = document.querySelector("main")
+  const box = document.querySelector("dialog")
+  const success = location.hash === "#1"
+  for (const day of ["Nov 20", "Nov 27", "Dec 17", "Dec 18", "Dec 19", "Dec 20", "Dec 21", "Dec 22", "Dec 23", "Dec 24"]) {
+    const row = document.createElement("article")
+    row.innerHTML = "<span><strong>" + day + "</strong><br><small>Indoor training</small></span><button>Edit</button>"
+    const name = row.querySelector("small")
+    row.querySelector("button").onclick = () => {
+      console.info("edit", day, name.textContent)
+      box.innerHTML = "<h3>Edit · " + day + '</h3><label>Event name<input autocomplete="off" autocorrect="off" spellcheck="false"></label><button>Save</button>'
+      const field = box.querySelector("input")
+      field.value = name.textContent
+      box.querySelector("button").onclick = () => {
+        console.info("save", day, field.value)
+        box.textContent = "Saving…"
+        setTimeout(() => {
+          if (success) name.textContent = field.value
+          box.innerHTML = success
+            ? "<h3>Saved · S38</h3><p>Schedule updated.</p>"
+            : "<h3>Save failed · E42</h3><p>Offline. Schedule unchanged.</p>"
+          const close = document.createElement("button")
+          close.textContent = "Close"
+          close.onclick = () => {
+            box.close()
+            console.info("close", day, name.textContent)
+          }
+          box.append(close)
+        }, 650)
+      }
+      box.showModal()
+      field.blur()
+    }
+    list.append(row)
+  }
+</script>
+</html>

@@ -126,7 +126,13 @@ class ComputerUseActionMixin:
                         and point is not None
                     )
                     before, stale = await observer.preflight(
-                        self._planning_png, point, allow_edge_motion=allow_edge_motion
+                        self._planning_png,
+                        point,
+                        allow_edge_motion=allow_edge_motion,
+                        recheck_caret=(
+                            turn.metadata.get("route") == "grounded"
+                            and turn.action_type == "type"
+                        ),
                     )
                     if self._planning_surface != (observer, before.surface):
                         raise ObsoleteFrame("The planning session or device changed")
@@ -745,6 +751,32 @@ class ComputerUseActionMixin:
                         raise ComputerUseExecutionError(
                             "Type action missing text payload."
                         )
+                    if turn.metadata.get("route") == "grounded":
+                        if environment == "mobile_ios" and action.get("select_line"):
+                            # idb has no simultaneous key chords. Select the verified
+                            # single line using the same gesture as IOSDriver.
+                            x, y = action["x"], action["y"]
+                            await self._automation_driver.click(
+                                x, y, button="left", click_count=3
+                            )
+                            turn.metadata.update(select_line=True, x=x, y=y)
+                            await asyncio.sleep(0.3)
+                        elif action.get("clear_keys"):
+                            await self._automation_driver.press_key(
+                                action["clear_keys"]
+                            )
+                            turn.metadata["clear_keys"] = action["clear_keys"]
+                        if (
+                            loop_timing.remaining(1) <= 0
+                            or (task and task.cancelling())
+                            or (
+                                key_focus is not None
+                                and keyboard_focus(self._automation_driver) != key_focus
+                            )
+                        ):
+                            raise ComputerUseExecutionError(
+                                "Stopped before entering replacement text."
+                            )
                     await self._automation_driver.type_text(str(text_payload))
                     press_enter = bool(action.get("press_enter", False))
                     if press_enter:

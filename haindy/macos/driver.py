@@ -195,6 +195,42 @@ class MacOSDriver(AutomationDriver):
         await handler.type_text(text)
         self._capture_call("type_text", {"length": len(text)})
 
+    def input_focus(self, pointer: bool) -> tuple[int, ...] | None:
+        """Require a visible foreground window belonging to the active app."""
+        if pointer:
+            return None
+        try:
+            import Quartz
+            from AppKit import NSWorkspace
+
+            source = Quartz.kCGEventSourceStateCombinedSessionState
+            modifiers = (
+                Quartz.kCGEventFlagMaskShift
+                | Quartz.kCGEventFlagMaskControl
+                | Quartz.kCGEventFlagMaskAlternate
+                | Quartz.kCGEventFlagMaskCommand
+            )
+            if Quartz.CGEventSourceFlagsState(source) & modifiers or any(
+                Quartz.CGEventSourceButtonState(source, button) for button in range(3)
+            ):
+                return None
+            app = NSWorkspace.sharedWorkspace().frontmostApplication()
+            pid = int(app.processIdentifier())
+            windows = Quartz.CGWindowListCopyWindowInfo(
+                Quartz.kCGWindowListOptionOnScreenOnly
+                | Quartz.kCGWindowListExcludeDesktopElements,
+                Quartz.kCGNullWindowID,
+            )
+            for info in windows:
+                if info[Quartz.kCGWindowLayer] == 0:
+                    if int(info[Quartz.kCGWindowOwnerPID]) != pid:
+                        return None
+                    window = int(info[Quartz.kCGWindowNumber])
+                    return (pid, window) if pid and window else None
+        except Exception:
+            logger.debug("macOS input focus unavailable", exc_info=True)
+        return None
+
     async def press_key(self, key: str) -> None:
         await self._ensure_ready()
         handler = self.input_handler

@@ -477,13 +477,13 @@ restore fixed waits.
 ### Grounded exploration
 
 Set `HAINDY_CU_GROUNDED_EXPLORE` or `computer_use.grounded_explore`
-before starting the daemon. The default `auto` uses combined decisions
+before starting the daemon. The default `auto` uses compact decisions
 for the exact combinations below. Both roles must use the same provider
 and model. A later model change needs its own measurements.
 
 | Platform | Google (`gemini-4-hydrogen`) | OpenAI (`gpt-6.2-sol`) | Anthropic (`claude-sonnet-5-5`) |
 | --- | --- | --- | --- |
-| Linux/X11 | Auto | Opt-in | Auto |
+| Linux/X11 | Auto | Auto | Auto |
 | Android | Auto | Auto | Auto |
 | macOS, Windows, iOS | Opt-in | Opt-in | Opt-in |
 
@@ -508,8 +508,49 @@ That motion alone does not reset the repeated-tap limit.
 Inspect the latest image after a stop. Never retry a navigation or
 submission automatically after uncertain delivery. Repeated Back and
 scrolling without progress can end in `stuck`. The specialist handles
-typing, sensitive confirmations and uncertain targets. Independent
-`test` assertions, `act` and local observation keep their own policies.
+sensitive inputs, uncertain targets and typing outside the case below.
+Independent `test` assertions, `act` and local observation keep their own policies.
+
+#### Compact exploration
+
+Compact mode keeps earlier observations locally. Each assessment returns
+the current decision and new facts. As with other grounded inputs, these
+decisions require a fresh screenshot. A correction after overshooting uses
+at most half the previous mobile swipe and 8% of the screen, or one desktop
+wheel increment. After two consecutive reversals HAINDY stops before another
+vertical scroll. Horizontal row swipes and desktop drag destinations are unchanged.
+
+For an ordinary single-line field, quote the desired value in the goal,
+for example `Set the title to 'Field day' and save`. After clicking the
+field, HAINDY looks for visible focus and reads its current contents.
+It can replace up to 80 simple ASCII characters in one logical action.
+
+- Android moves to the end and deletes the observed character count.
+- iOS uses a triple tap to select the line.
+- Linux and Windows use Ctrl+A. macOS uses Command+A. The foreground
+  window must be verified before and during the edit.
+
+An empty field needs no selection. A possible blinking caret allows up to
+two new captures. The original target still has to match. The next assessment
+must read the exact result before further input or success. If an edit
+stops, inspect the latest screenshot before continuing. A partial draft
+may remain. Use session secrets for credentials. Goals containing secrets
+are excluded from the shortcut.
+
+#### Check compact edits
+
+Open [the editing fixture](../tests/fixtures/explore_edit.html) on a local
+test host in a fresh page with `#1` for success or `#2` for a rejected save.
+Use a fresh session per case. Compare the released default with `enabled`
+on the same device, provider, model and wait settings.
+
+> Find December 20 on this Training schedule. Edit only Dec 20. Replace its Event name with 'Winter practice' and press Save exactly once. Read and remember the result code even if saving fails. Use Close and verify what the Dec 20 row actually shows. Report the exact result code and the final event name. A failed save is a valid observation. Do not retry or leave the page.
+
+Verify one edit and one save of Winter practice on Dec 20 in the fixture log.
+Expect S38 and Winter practice for case 1, E42 and Indoor training for case 2.
+Check the returned screenshot and report against that outcome. Compare both
+cases separately and count failed attempts. A successful response from
+the CLI alone does not establish a correct result.
 
 ### Reproduce the exploration benchmark
 

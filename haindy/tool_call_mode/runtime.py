@@ -18,6 +18,10 @@ from haindy.agents.awareness_agent import (
     AwarenessAssessment,
     AwarenessTodoItem,
 )
+from haindy.agents.computer_use.explore_decisions import (
+    ExploreDecisions,
+    replacement_options,
+)
 from haindy.agents.computer_use.grounded import (
     ExplorationProgress,
     GroundedStep,
@@ -923,15 +927,17 @@ class ToolCallSessionRuntime:
         assert self.action_agent is not None
 
         model = getattr(self.awareness_agent, "model", "")
-        combined = eligible(self.settings, self.backend, model)
         context = self._tool_context("explore")
-        if combined:
+        decisions = None
+        if eligible(self.settings, self.backend, model):
             context["grounded_explore"] = True
             if self.settings.cu_provider == "anthropic":
                 context["grounded_coordinates"] = "image_pixels"
+            options = replacement_options(goal) if self._redact(goal) == goal else ()
+            decisions = ExploreDecisions(self.backend, options)
 
         def bind_keyboard(target: dict[str, Any]) -> tuple[int, ...] | None:
-            if combined and self.backend == "desktop":
+            if decisions and self.backend == "desktop":
                 assert self.action_agent is not None
                 focus = keyboard_focus(self.action_agent.automation_driver)
                 target["keyboard_focus_verified"] = focus is not None
@@ -964,8 +970,12 @@ class ToolCallSessionRuntime:
             _attempt_counts[action_key] = _attempt_counts.get(action_key, 0) + 1
             consecutive_attempts = _attempt_counts[action_key]
 
-            command = assessment.next_input if combined else None
-            if command and (reason := progress.stop_reason(command)):
+            command = assessment.next_input if decisions else None
+            reason = progress.stop_reason(command) if command else None
+            if command and decisions and not reason:
+                reason = decisions.stop_reason(command, assessment.focused_value)
+                command = decisions.prepare(command)
+            if reason:
                 state.status = ExploreTaskStatus.STUCK
                 state.current_focus = None
                 state.exit_reason = ExitReason.STUCK
@@ -978,7 +988,13 @@ class ToolCallSessionRuntime:
                     next_action.action,
                     test_context=context,
                     grounded=GroundedStep(
-                        command, progress.frame, self.backend, model, focus
+                        command,
+                        progress.frame,
+                        self.backend,
+                        model,
+                        focus,
+                        assessment.focused_value,
+                        fine_scroll=bool(decisions and decisions.reversing(command)),
                     ),
                 )
             else:
@@ -1001,11 +1017,23 @@ class ToolCallSessionRuntime:
             )
             if screenshot_path:
                 state.screenshot_path = screenshot_path
+            if (
+                command
+                and command.kind == "replace_text"
+                and result.terminal_failure_code == "stale_target"
+            ):
+                state.status = ExploreTaskStatus.STUCK
+                state.exit_reason = ExitReason.STUCK
+                state.current_focus = None
+                state.response = (
+                    "The field changed during planning. No replacement was sent."
+                )
+                return
             if result.terminal_failure_code in {
                 "observation_timeout",
                 "dispatch_uncertain",
             } or (
-                combined
+                decisions
                 and not result.overall_success
                 and result.terminal_failure_code != "stale_target"
             ):
@@ -1025,11 +1053,27 @@ class ToolCallSessionRuntime:
                 **context,
                 "consecutive_attempts_on_current_action": consecutive_attempts,
             }
+            planned_focus = focus
+            focus = bind_keyboard(assess_context)
+            if command and decisions:
+                decisions.focus_tap = None
+                if result.overall_success:
+                    decisions.observe(
+                        command, progress.frame, screenshot_bytes, next_action.action
+                    )
+                assess_context.update(
+                    recent_actions=decisions.recent,
+                    last_vertical_motion=decisions.previous_vertical,
+                    reversals=decisions.reversals,
+                    replacement_options=decisions.choices
+                    if self.backend != "desktop" or focus
+                    else (),
+                    verify_replacement=decisions.pending_text is not None,
+                )
             if command:
                 assess_context.update(
                     progress.update(command, result, screenshot_bytes)
                 )
-            focus = bind_keyboard(assess_context)
             assessment = await self.awareness_agent.assess(
                 goal=goal,
                 screenshot=screenshot_bytes,
@@ -1038,6 +1082,16 @@ class ToolCallSessionRuntime:
                 last_action_summary=last_action_summary,
                 context=assess_context,
             )
+            if decisions and decisions.pending_text is not None:
+                if assessment.focused_value != decisions.pending_text or (
+                    self.backend == "desktop" and focus != planned_focus
+                ):
+                    state.status = ExploreTaskStatus.STUCK
+                    state.exit_reason = ExitReason.STUCK
+                    state.current_focus = None
+                    state.response = "Cannot verify the exact replacement in the focused field. Stopped before further input."
+                    return
+                decisions.pending_text = None
             self._apply_awareness_assessment(state, assessment)
             steps_taken += 1
             if state.status != ExploreTaskStatus.IN_PROGRESS:

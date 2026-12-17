@@ -71,6 +71,15 @@ haindy explore "open the Maps app, search for Madrid, and report what the search
 
 `explore` is driven by an Awareness Agent that maintains a living TODO list. It may select one input during assessment and checks fresh evidence after each move. Select `HAINDY_CU_GROUNDED_EXPLORE=disabled` before starting a new session to use separate planning. The default `auto` combines decisions only for benchmarked provider, model and platform combinations. If navigation or scrolling stalls, inspect the last screenshot before issuing another command. `aborted` means something outside HAINDY moved the device or changed focus — that is not a bug in the app under test.
 
+For a single-line text edit, quote the exact desired value in the goal.
+Compact exploration can replace it in one action after confirming focus,
+then verify the entire field before continuing. This works with matching
+Google, OpenAI or Anthropic roles on desktop, Android and iOS.
+Set `HAINDY_CU_GROUNDED_EXPLORE=enabled` before starting the session to
+opt in on combinations outside the automatic rollout.
+If verification stops the run, inspect the screenshot before trying
+another action. Keep credentials in secret session variables.
+
 ## `act`
 
 For a single atomic interaction when you want direct control.
