@@ -943,12 +943,7 @@ class ToolCallSessionRuntime:
         ):
             context["compact_android"] = True
             options = replacement_options(goal) if self._redact(goal) == goal else ()
-            supports = getattr(
-                self.action_agent.automation_driver, "supports_text_replacement", None
-            )
-            android = AndroidExploration(
-                options if options and supports and await supports() else ()
-            )
+            android = AndroidExploration(options)
 
         def bind_keyboard(target: dict[str, Any]) -> tuple[int, ...] | None:
             if combined and self.backend == "desktop":
@@ -1005,7 +1000,12 @@ class ToolCallSessionRuntime:
                     next_action.action,
                     test_context=context,
                     grounded=GroundedStep(
-                        command, progress.frame, self.backend, model, focus
+                        command,
+                        progress.frame,
+                        self.backend,
+                        model,
+                        focus,
+                        assessment.focused_value,
                     ),
                 )
             else:

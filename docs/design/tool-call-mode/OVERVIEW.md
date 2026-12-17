@@ -247,7 +247,7 @@ reversed direction or made no progress. Detect a return to the same viewport
 and stop oscillation without treating a horizontal row swipe as list travel.
 
 A click can focus an ordinary text field. After fresh visual confirmation
-of focus, one replacement can select all and type a quoted goal value.
+of focus, one replacement can clear the observed character count and type a quoted goal value.
 Require an unchanged field before dispatch and an exact visual readback
 before any further input or success. Partial input, missing evidence or a
 different value stops the flow. Secrets, uncertain targets and unsupported

@@ -132,7 +132,7 @@ class ComputerUseActionMixin:
                         recheck_caret=(
                             turn.metadata.get("route") == "grounded"
                             and turn.action_type == "type"
-                            and bool(turn.parameters.get("select_all"))
+                            and environment == "mobile_adb"
                         ),
                     )
                     if self._planning_surface != (observer, before.surface):
@@ -755,10 +755,10 @@ class ComputerUseActionMixin:
                     if (
                         environment == "mobile_adb"
                         and turn.metadata.get("route") == "grounded"
-                        and action.get("select_all")
+                        and action.get("clear_keys")
                     ):
-                        await self._automation_driver.press_key("ctrl+a")
-                        turn.metadata["selected_all"] = True
+                        await self._automation_driver.press_key(action["clear_keys"])
+                        turn.metadata["clear_keys"] = action["clear_keys"]
                         if loop_timing.remaining(1) <= 0 or (
                             task and task.cancelling()
                         ):

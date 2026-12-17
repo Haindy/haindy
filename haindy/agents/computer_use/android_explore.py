@@ -49,6 +49,7 @@ class AndroidExploration:
         x, y = self.focus_tap
         if (
             not isinstance(focused_value, str)
+            or not re.fullmatch(r"[A-Za-z0-9 .,_-]{0,80}", focused_value)
             or abs(command.x - x) > 200
             or abs(command.y - y) > 55
         ):

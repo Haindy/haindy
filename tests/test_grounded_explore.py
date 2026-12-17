@@ -584,7 +584,6 @@ def text_decision(value="Old", desired="Field day"):
 
 @pytest.mark.parametrize("old", ["Old", ""])
 async def test_grounded_replace_and_verify(setup, mock_browser, old):
-    mock_browser.supports_text_replacement.return_value = True
     mock_browser.screenshot.side_effect = [A, B, B, A]
     done = answer(terminal=True)
     done["content"]["focused_value"] = "Field day"
@@ -594,7 +593,12 @@ async def test_grounded_replace_and_verify(setup, mock_browser, old):
     )
     assert result.explore_status == ExploreTaskStatus.GOAL_REACHED, result.response
     assert result.observations == ["Visible UI", "Saved name"]
-    mock_browser.press_key.assert_awaited_once_with("ctrl+a")
+    if old:
+        mock_browser.press_key.assert_awaited_once_with(
+            "end+backspace+backspace+backspace"
+        )
+    else:
+        mock_browser.press_key.assert_not_awaited()
     mock_browser.type_text.assert_awaited_once_with("Field day")
     mock_browser.click.assert_awaited_once()
     calls = setup.awareness_agent.call_model.await_args_list
@@ -692,21 +696,11 @@ async def test_quoted_secret_never_offered_for_replacement(setup, mock_browser):
     setup.variables.set("CODE", "Field day", secret=True)
     mock_browser.screenshot.side_effect = [A, B]
     await run(setup, [answer(), answer(terminal=True)], "Set to '{{CODE}}'")
-    mock_browser.supports_text_replacement.assert_not_awaited()
     args = setup.awareness_agent.call_model.call_args.kwargs
     assert "replace_text" not in str(args["response_format"])
 
 
-async def test_no_replacement_without_device_support(setup, mock_browser):
-    mock_browser.supports_text_replacement.return_value = False
-    mock_browser.screenshot.side_effect = [A, B]
-    await run(setup, [answer(), answer(terminal=True)], "Set to 'Field day'")
-    assert "replace_text" not in str(
-        setup.awareness_agent.call_model.call_args.kwargs["response_format"]
-    )
-
-
-async def test_cancel_after_selection_never_types(setup, mock_browser):
+async def test_cancel_after_clear_never_types(setup, mock_browser):
     mock_browser.press_key.side_effect = asyncio.CancelledError
     mock_browser.screenshot.return_value = A
     command = GroundedInput.model_validate(text_decision()["content"]["input"])
@@ -714,13 +708,15 @@ async def test_cancel_after_selection_never_types(setup, mock_browser):
         await setup.action_agent.execute_tool_instruction(
             "Replace with 'Field day'",
             test_context=setup._tool_context("explore"),
-            grounded=GroundedStep(command, A, "mobile_adb", DEFAULT_GOOGLE_MODEL),
+            grounded=GroundedStep(
+                command, A, "mobile_adb", DEFAULT_GOOGLE_MODEL, focused_value="Old"
+            ),
         )
-    mock_browser.press_key.assert_awaited_once_with("ctrl+a")
+    mock_browser.press_key.assert_awaited_once_with("end+backspace+backspace+backspace")
     mock_browser.type_text.assert_not_awaited()
 
 
-async def test_replay_preserves_selection_before_typing(setup, mock_browser):
+async def test_replay_preserves_clear_before_typing(setup, mock_browser):
     from haindy.core.driver_actions import replay_driver_actions
 
     cmd = GroundedInput.model_validate(text_decision()["content"]["input"])
@@ -728,11 +724,13 @@ async def test_replay_preserves_selection_before_typing(setup, mock_browser):
     result = await setup.action_agent.execute_tool_instruction(
         "Replace with 'Field day'",
         test_context=setup._tool_context("explore"),
-        grounded=GroundedStep(cmd, A, "mobile_adb", DEFAULT_GOOGLE_MODEL),
+        grounded=GroundedStep(
+            cmd, A, "mobile_adb", DEFAULT_GOOGLE_MODEL, focused_value="Old"
+        ),
     )
     assert result.overall_success
     assert result.driver_actions == [
-        {"type": "press_key", "keys": "ctrl+a"},
+        {"type": "press_key", "keys": "end+backspace+backspace+backspace"},
         {"type": "type_text", "text": "Field day"},
     ]
     await replay_driver_actions(
@@ -777,7 +775,9 @@ async def test_caret_requires_exact_match_before_typing(setup, mock_browser, ret
     result = await setup.action_agent.execute_tool_instruction(
         "Replace with 'Field day'",
         test_context=setup._tool_context("explore"),
-        grounded=GroundedStep(cmd, A, "mobile_adb", DEFAULT_GOOGLE_MODEL),
+        grounded=GroundedStep(
+            cmd, A, "mobile_adb", DEFAULT_GOOGLE_MODEL, focused_value="Old"
+        ),
     )
     assert mock_browser.screenshot.await_count == 3
     if returns:

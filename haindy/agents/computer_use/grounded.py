@@ -114,7 +114,6 @@ class GroundedInput(BaseModel):
                 "y": y,
                 "text": self.text,
                 "press_enter": False,
-                "select_all": True,
             }
         if self.kind == "click":
             return {"type": "click", "x": x, "y": y}
@@ -176,11 +175,19 @@ class GroundedStep:
     backend: str
     model: str
     focus: tuple[int, ...] | None = None
+    focused_value: str | None = None
 
     def current_action(
         self, fresh: bytes, size: tuple[int, int]
     ) -> dict[str, Any] | None:
         action = self.command.action(self.backend, size)
+        if self.command.kind == "replace_text":
+            if self.focused_value is None or len(self.focused_value) > 80:
+                return None
+            # One Android keyevent sequence. Move to the end even if the
+            # focus tap placed the caret in the middle. Never clear blindly.
+            if self.focused_value:
+                action["clear_keys"] = "end" + "+backspace" * len(self.focused_value)
         point = None
         if self.command.kind in {"click", "replace_text", "scroll_up", "scroll_down"}:
             point = (action["x"], action["y"])
