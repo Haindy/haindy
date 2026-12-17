@@ -787,3 +787,39 @@ async def test_caret_requires_exact_match_before_typing(setup, mock_browser, ret
         assert result.terminal_failure_code == "stale_target"
         mock_browser.press_key.assert_not_awaited()
         mock_browser.type_text.assert_not_awaited()
+
+
+async def test_new_viewport_keeps_month_context_and_stops_at_target(
+    setup, mock_browser
+):
+    november = answer("drag")
+    november["content"].update(
+        observations=["November 20, 2026"], response="Scroll toward December"
+    )
+    december = answer("none", terminal=True)
+    december["content"].update(
+        observations=["December 20, 2026"], response="December 20 is visible"
+    )
+    mock_browser.screenshot.side_effect = [A, B]
+    result = await run(setup, [november, december], "Find December 20, 2026")
+    assert result.explore_status == ExploreTaskStatus.GOAL_REACHED
+    assert result.observations == ["November 20, 2026", "December 20, 2026"]
+    mock_browser.drag_mouse.assert_awaited_once()
+    mock_browser.click.assert_not_awaited()
+    prompt = setup.awareness_agent.call_model.call_args.kwargs["messages"][0][
+        "content"
+    ][0]["text"]
+    assert "November 20, 2026" in prompt
+    assert "Scroll toward December" in prompt
+
+
+async def test_lost_provider_after_replace_never_retypes_or_saves(setup, mock_browser):
+    mock_browser.screenshot.side_effect = [A, B, B, A]
+    result = await run(
+        setup,
+        [answer(), text_decision(), ConnectionError("readback unavailable")],
+        "Set to 'Field day', save",
+    )
+    assert result.explore_status == ExploreTaskStatus.ERROR
+    mock_browser.type_text.assert_awaited_once_with("Field day")
+    mock_browser.click.assert_awaited_once()

@@ -109,14 +109,6 @@ class AwarenessAgent(BaseAgent):
             if min(image_size) < 1:
                 raise ValueError("Missing screenshot dimensions for grounded input.")
         screenshot_b64 = base64.b64encode(screenshot).decode("ascii")
-        prompt = self._build_prompt(
-            goal=goal,
-            todo=todo,
-            observations=observations,
-            last_action_summary=last_action_summary,
-            context=context,
-        )
-
         logger.info(
             "Running awareness assessment",
             extra={
@@ -129,6 +121,9 @@ class AwarenessAgent(BaseAgent):
         response_format = AWARENESS_ASSESSMENT_RESPONSE_FORMAT
         compact = bool(grounded and context and context.get("compact_android"))
         if compact and context:
+            prompt = self._android_prompt(
+                goal, observations, last_action_summary, context
+            )
             choices = context.get("replacement_options", ())
             readback = bool(context.get("verify_replacement"))
             response_format = grounded_assessment_format(
@@ -138,10 +133,16 @@ class AwarenessAgent(BaseAgent):
                 choices=choices,
                 readback=readback,
             )
-            prompt = self._android_prompt(
-                goal, observations, last_action_summary, context
+        else:
+            prompt = self._build_prompt(
+                goal=goal,
+                todo=todo,
+                observations=observations,
+                last_action_summary=last_action_summary,
+                context=context,
             )
-        elif grounded and context:
+
+        if grounded and context and not compact:
             backend = context["automation_backend"]
             keyboard = bool(context.get("keyboard_focus_verified"))
             response_format = grounded_assessment_format(backend, keyboard=keyboard)

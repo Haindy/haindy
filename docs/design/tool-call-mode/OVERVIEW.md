@@ -240,11 +240,12 @@ motion alone cannot reset the repeated-click limit or establish success.
 Other inputs and replay retain their original checks. No retry count
 authorizes a stale action. Unsupported interactions use the configured computer-use planner.
 
-On eligible Android runs, keep earlier observations locally and ask for
-only the next decision and new facts. The caller still gets the accumulated
-observations and current task. Shorten vertical drags when the last gesture
-reversed direction or made no progress. Detect a return to the same viewport
-and stop oscillation without treating a horizontal row swipe as list travel.
+On Android with matching Gemini 4 Hydrogen roles, keep earlier observations
+locally and ask for only the next decision and new facts. The caller still
+gets the accumulated observations and current task. Halve the maximum
+travel on each reversal, capped at 8% of the screen. Stop further vertical
+drags after two consecutive reversals. Keep the existing stationary swipe
+limit and distinguish horizontal row swipes from list travel.
 
 A click can focus an ordinary text field. After fresh visual confirmation
 of focus, one replacement can clear the observed character count and type a quoted goal value.

@@ -508,8 +508,29 @@ That motion alone does not reset the repeated-tap limit.
 Inspect the latest image after a stop. Never retry a navigation or
 submission automatically after uncertain delivery. Repeated Back and
 scrolling without progress can end in `stuck`. The specialist handles
-typing, sensitive confirmations and uncertain targets. Independent
-`test` assertions, `act` and local observation keep their own policies.
+sensitive inputs, uncertain targets and typing outside the case below.
+Independent `test` assertions, `act` and local observation keep their own policies.
+
+#### Android with Gemini 4 Hydrogen
+
+On this combination the provider returns one current task and newly
+observed facts. HAINDY retains earlier observations for the final report.
+A vertical correction travels at most half the last swipe and at most
+8% of the screen. After two consecutive reversals HAINDY stops before
+another vertical swipe. It can still click a visible target or swipe
+a row horizontally.
+
+For an ordinary text field, quote the exact desired value in the goal,
+for example `Set the title to 'Field day' and save`. A focus tap and
+fresh visual assessment can authorize a single replacement. HAINDY moves to the end, clears exactly
+the visible character count and types the new value. The next assessment
+must read the exact value from the focused field before further input.
+If the field changes, is obscured or the value differs, inspect the latest
+screenshot before deciding how to continue. Never assume a save occurred.
+Use session secrets for credentials. The shortcut is limited to simple
+single-line text and excludes goals containing session secrets.
+To disable grounded inputs, start a new session with
+`HAINDY_CU_GROUNDED_EXPLORE=disabled`.
 
 ### Reproduce the exploration benchmark
 
